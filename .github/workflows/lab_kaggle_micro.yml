@@ -1,0 +1,61 @@
+name: Kaggle trade-and-quote worker relaunch
+# The lab's trade and quote history back-fill (full_real/micro_hist/) has two workers: the user's daily Colab run and a private Kaggle
+# script, kareemelsheikh2026/lab-micro-history (the lab repo's code/kaggle/lab_micro_history/). A Kaggle session lasts at most 12 hours;
+# the script stops cleanly after about 10.7 and prints KAGGLE_MICRO_RESULT. Every 6 hours this job reads the kernel's status and pushes
+# it again when it is not running or queued, so the worker runs around the clock. The two workers never fetch the same session (claims on
+# the archive). Added 18 Nov 2026. Research only, not trading advice.
+# One-time setup by the user (names only; values never go in chat or in files): runner secrets KAGGLE_USERNAME and KAGGLE_KEY, and the
+# private Kaggle dataset lab-alpaca-key (alpaca_key.txt: the lab's main Alpaca key ID on line 1, its secret on line 2). Without the
+# secrets the job says so and stops in seconds. Nothing here prints a secret. About 1 runner minute a run, 4 runs a day.
+on:
+  schedule:
+    - cron: "41 2,8,14,20 * * *"
+  workflow_dispatch: {}
+permissions:
+  contents: read
+concurrency:
+  group: kaggle-micro-relaunch
+  cancel-in-progress: false
+jobs:
+  relaunch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Kaggle secrets present?
+        id: gate
+        env:
+          KAGGLE_USERNAME: ${{ secrets.KAGGLE_USERNAME }}
+          KAGGLE_KEY: ${{ secrets.KAGGLE_KEY }}
+        run: |
+          if [ -n "$KAGGLE_USERNAME" ] && [ -n "$KAGGLE_KEY" ]; then echo "go=true" >> "$GITHUB_OUTPUT"
+          else echo "go=false" >> "$GITHUB_OUTPUT"; echo "KAGGLE_USERNAME / KAGGLE_KEY are not set on this repository: nothing to do"; fi
+      - uses: actions/checkout@v4
+        if: steps.gate.outputs.go == 'true'
+        with:
+          repository: Kemo-Stock/microcap-signal-lab-data
+          ref: checkpoint1
+          token: ${{ secrets.LAB_REPO_TOKEN }}
+          path: lab
+          sparse-checkout: code/kaggle/lab_micro_history
+      - uses: actions/setup-python@v5
+        if: steps.gate.outputs.go == 'true'
+        with:
+          python-version: "3.13"
+      - name: Read the kernel's status; push it again when it is not running
+        if: steps.gate.outputs.go == 'true'
+        timeout-minutes: 6
+        env:
+          KAGGLE_USERNAME: ${{ secrets.KAGGLE_USERNAME }}
+          KAGGLE_KEY: ${{ secrets.KAGGLE_KEY }}
+          KERNEL: kareemelsheikh2026/lab-micro-history
+        run: |
+          pip install -q "kaggle==2.2.5"
+          st=$(kaggle kernels status "$KERNEL" 2>&1 | tr -d '\r' | head -1 || true)
+          echo "status: $st"
+          case "$st" in
+            *RUNNING*|*QUEUED*|*running*|*queued*) echo "the worker is running: nothing to do"; exit 0 ;;
+          esac
+          if [ ! -f lab/code/kaggle/lab_micro_history/kernel-metadata.json ]; then echo "the kernel folder is not on checkpoint1: nothing to push"; exit 1; fi
+          kaggle kernels push -p lab/code/kaggle/lab_micro_history 2>&1 | tail -3
+          sleep 20
+          echo "status after the push: $(kaggle kernels status "$KERNEL" 2>&1 | head -1)"

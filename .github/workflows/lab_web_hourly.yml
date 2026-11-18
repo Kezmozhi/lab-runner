@@ -1,0 +1,60 @@
+name: Spike Radar Web hourly (runner bridge)
+# The dashboard's hourly refresh (code/live/webapp/hourly_push.py: today's prices, pre-market, movers and radar_today.json into the private
+# dataset Kemo2026/spike-radar-web), run here WHILE the lab's own copy (spike_hourly.yml) is not active. The lab's budget guard paused it
+# on 18 Nov to save the lab account's minutes, which left the dashboard "Stale" from 04:00 New York. Added 18 Nov 2026.
+# It runs only when the lab's spike_hourly.yml is not "active" (read with LAB_REPO_TOKEN, Actions read), so the two never both run:
+# when the guard enables the lab's copy again on 1 Dec, this one stops by itself. Same code (branch live), same New York time gate.
+# Research only, not trading advice.
+on:
+  schedule:
+    # every hour at :07 from 08:07 to 23:07 UTC Mon-Fri and 00:07-01:07 UTC Tue-Sat: covers 04:00-20:15 New York in winter and summer;
+    # hourly_push.py checks New York time and holidays itself and exits at once outside them
+    - cron: "7 8-23 * * 1-5"
+    - cron: "7 0,1 * * 2-6"
+  workflow_dispatch: {}
+permissions:
+  contents: read
+concurrency:
+  group: spike-radar-hourly
+  cancel-in-progress: false
+jobs:
+  hourly:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - name: Run here only while the lab's copy is paused, and only 04:00-20:00 on a weekday in New York
+        id: gate
+        env:
+          LAB_REPO_TOKEN: ${{ secrets.LAB_REPO_TOKEN }}
+        run: |
+          st=$(curl -s -H "Authorization: Bearer $LAB_REPO_TOKEN" https://api.github.com/repos/Kemo-Stock/microcap-signal-lab-data/actions/workflows/spike_hourly.yml | python3 -c "import json,sys; print(json.load(sys.stdin).get('state','unknown'))" 2>/dev/null || echo unknown)
+          echo "lab spike_hourly.yml: $st"
+          h=$(TZ=America/New_York date +%H); d=$(TZ=America/New_York date +%u)
+          if [ "$st" = "active" ] || [ "$st" = "unknown" ]; then echo "go=false" >> "$GITHUB_OUTPUT"; echo "the lab's copy is active (or its state is unknown): nothing to do here"
+          elif [ "$d" -le 5 ] && [ "$((10#$h))" -ge 4 ] && [ "$((10#$h))" -le 20 ]; then echo "go=true" >> "$GITHUB_OUTPUT"
+          else echo "go=false" >> "$GITHUB_OUTPUT"; echo "outside New York market hours ($d $h h): nothing to do"; fi
+      - uses: actions/checkout@v4
+        if: steps.gate.outputs.go == 'true'
+        with:
+          repository: Kemo-Stock/microcap-signal-lab-data
+          ref: live
+          token: ${{ secrets.LAB_REPO_TOKEN }}
+          path: live-code
+          sparse-checkout: code
+      - uses: actions/setup-python@v5
+        if: steps.gate.outputs.go == 'true'
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: live-code/code/live/requirements-ci-hf.txt
+      - name: Install (as the night job; pip cache from the pinned list)
+        if: steps.gate.outputs.go == 'true'
+        run: pip install -r live-code/code/live/requirements-ci-hf.txt
+      - name: Web app data, hourly
+        if: steps.gate.outputs.go == 'true'
+        timeout-minutes: 10
+        env:
+          ALPACA_KEY_ID: ${{ secrets.ALPACA_KEY_ID }}
+          ALPACA_SECRET: ${{ secrets.ALPACA_SECRET }}
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        run: python live-code/code/live/webapp/hourly_push.py

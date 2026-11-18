@@ -45,6 +45,18 @@ jobs:
           cache-dependency-path: live-code/code/live/requirements-ci-hf.txt
       - name: Install (numpy, pandas, pyarrow, requests, huggingface_hub; pip cache from the pinned list)
         run: pip install -r live-code/code/live/requirements-ci-hf.txt
+      # (18 Nov 2026) Alpaca's asset list, option open interest and screener keep no history, so a day not taken is lost. This step takes them
+      # for the session that just ended, before the intake (a fixed start, clear of the live jobs' windows): the lab's
+      # code/collect/alpaca/runner_daily.sh (branch live), about 170 requests (at most 40 a minute while the user's Colab back-fill runs),
+      # uploads to the private archive full_real/alpaca/ (docs/alpaca_inventory_2026-11-18.md). It never fails or blocks the intake.
+      - name: Alpaca daily snapshots (assets, open interest, screener, auctions, corporate actions, one-minute bars)
+        continue-on-error: true
+        timeout-minutes: 15
+        env:
+          ALPACA_KEY_ID: ${{ secrets.ALPACA_KEY_ID }}
+          ALPACA_SECRET: ${{ secrets.ALPACA_SECRET }}
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        run: bash live-code/code/collect/alpaca/runner_daily.sh "${{ github.workspace }}/data/live"
       - name: Fetch the day and upload it to Hugging Face (full mode)
         env:
           ALPACA_KEY_ID: ${{ secrets.ALPACA_KEY_ID }}

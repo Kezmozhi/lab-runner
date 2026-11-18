@@ -1,4 +1,4 @@
-name: Spike Radar Web hourly (runner bridge)
+name: Spike Radar Web every 10 min (runner bridge)
 # The dashboard's hourly refresh (code/live/webapp/hourly_push.py: today's prices, pre-market, movers and radar_today.json into the private
 # dataset Kemo2026/spike-radar-web), run here WHILE the lab's own copy (spike_hourly.yml) is not active. The lab's budget guard paused it
 # on 18 Nov to save the lab account's minutes, which left the dashboard "Stale" from 04:00 New York. Added 18 Nov 2026.
@@ -7,10 +7,11 @@ name: Spike Radar Web hourly (runner bridge)
 # Research only, not trading advice.
 on:
   schedule:
-    # every hour at :07 from 08:07 to 23:07 UTC Mon-Fri and 00:07-01:07 UTC Tue-Sat: covers 04:00-20:15 New York in winter and summer;
-    # hourly_push.py checks New York time and holidays itself and exits at once outside them
-    - cron: "7 8-23 * * 1-5"
-    - cron: "7 0,1 * * 2-6"
+    # (18 Nov, the user: "dashboard runs every 10 mins") every 10 minutes from 08:00 to 23:50 UTC Mon-Fri and 00:00-01:50 UTC Tue-Sat:
+    # covers 04:00-20:15 New York in winter and summer; hourly_push.py checks New York time and holidays itself and exits at once outside
+    # them. A run takes 30-55 s (1 billed minute): about 108 minutes a weekday on this account. Until 30 Nov (the bridge).
+    - cron: "*/10 8-23 * * 1-5"
+    - cron: "*/10 0,1 * * 2-6"
   workflow_dispatch: {}
 permissions:
   contents: read

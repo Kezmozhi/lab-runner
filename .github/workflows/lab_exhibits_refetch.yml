@@ -1,0 +1,43 @@
+name: Lab exhibit 99 re-fetch (one-off, by hand)
+# (18 Nov 2026, amendment 79 erratum 2) Until 18 Nov the lab's daily intake chose a filing's exhibit 99 by file name only and stored the
+# main document when no name said 99 (26 of 187 shared filings of 13 to 15 Oct 2026; docs/a79_arm_a_overlap_2026-11-18.md in the lab).
+# The fix (lab PR #447 on live) picks it by the document type of EDGAR's filing index. This job re-runs the fixed picker for every 8-K and
+# 6-K of every intake folder on the archive, into the new ADD-ONLY set full_real/updates_ex99fix_a79e2 with its manifest and hash:
+# code/collect/daily/refetch_exhibits.py of the lab's branch live. SEC at about 8 requests a second with SEC_USER_AGENT; no Alpaca call.
+# Manual start only; dry > 0 re-fetches only that many filings and uploads nothing (a check of the index parser on real EDGAR pages).
+# Research only, not trading advice.
+on:
+  workflow_dispatch:
+    inputs:
+      dry:
+        description: "0 = the full re-fetch; N > 0 = only the first N filings, nothing uploaded"
+        required: false
+        default: "40"
+permissions:
+  contents: read
+concurrency:
+  group: lab-exhibits-refetch
+  cancel-in-progress: false
+jobs:
+  refetch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: Kemo-Stock/microcap-signal-lab-data
+          ref: live
+          token: ${{ secrets.LAB_REPO_TOKEN }}
+          path: live-code
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: live-code/code/live/requirements-ci-hf.txt
+      - name: Install
+        run: pip install -r live-code/code/live/requirements-ci-hf.txt
+      - name: Re-fetch the exhibit choices (add-only)
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          SEC_USER_AGENT: ${{ secrets.SEC_USER_AGENT }}
+        run: python -I live-code/code/collect/daily/refetch_exhibits.py --budget-min 85 --commit "$(git -C live-code rev-parse HEAD)" --dry "${{ inputs.dry }}"

@@ -1,0 +1,61 @@
+name: Access check
+# A one-minute check, run by hand: are the five secrets set, and do they work? Prints only "set"/"missing" and HTTP status codes,
+# never a value. Research only, not trading advice.
+on:
+  workflow_dispatch: {}
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Secrets present (names only)
+        env:
+          LAB_REPO_TOKEN: ${{ secrets.LAB_REPO_TOKEN }}
+          ALPACA_KEY_ID: ${{ secrets.ALPACA_KEY_ID }}
+          ALPACA_SECRET: ${{ secrets.ALPACA_SECRET }}
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          SEC_USER_AGENT: ${{ secrets.SEC_USER_AGENT }}
+        run: |
+          bad=0
+          for n in LAB_REPO_TOKEN ALPACA_KEY_ID ALPACA_SECRET HF_TOKEN SEC_USER_AGENT; do
+            if [ -n "${!n}" ]; then echo "$n: set"; else echo "$n: MISSING"; bad=1; fi
+          done
+          exit $bad
+      - name: Lab repo, read (checkout of checkpoint1, data/ops only)
+        uses: actions/checkout@v4
+        with:
+          repository: Kemo-Stock/microcap-signal-lab-data
+          ref: checkpoint1
+          token: ${{ secrets.LAB_REPO_TOKEN }}
+          path: lab
+          sparse-checkout: data/ops
+      - name: Lab repo, write (dry-run push; nothing is pushed) and Actions read
+        env:
+          LAB_REPO_TOKEN: ${{ secrets.LAB_REPO_TOKEN }}
+        run: |
+          cd lab
+          if git push --dry-run -q origin HEAD:refs/heads/lab-runner-access-check 2>/dev/null; then echo "write: ok"; else echo "write: FAILED (token needs Contents: Read and write)"; exit 1; fi
+          c=$(curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $LAB_REPO_TOKEN" "https://api.github.com/repos/Kemo-Stock/microcap-signal-lab-data/actions/runs?per_page=1")
+          echo "actions read: HTTP $c"; [ "$c" = 200 ] || echo "(the morning audit's minute count needs Actions: Read-only; the jobs still run)"
+      - name: Alpaca key (one latest-bar request)
+        env:
+          ALPACA_KEY_ID: ${{ secrets.ALPACA_KEY_ID }}
+          ALPACA_SECRET: ${{ secrets.ALPACA_SECRET }}
+        run: |
+          c=$(curl -s -o /dev/null -w '%{http_code}' -H "APCA-API-KEY-ID: $ALPACA_KEY_ID" -H "APCA-API-SECRET-KEY: $ALPACA_SECRET" "https://data.alpaca.markets/v2/stocks/bars/latest?symbols=SPY&feed=iex")
+          echo "alpaca: HTTP $c"; [ "$c" = 200 ]
+      - name: Hugging Face token (who-am-I; prints the role only)
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        run: |
+          curl -s -H "Authorization: Bearer $HF_TOKEN" https://huggingface.co/api/whoami-v2 -o who.json -w 'huggingface: HTTP %{http_code}\n'
+          python3 -c "import json;d=json.load(open('who.json'));a=d.get('auth',{}).get('accessToken',{});print('role:',a.get('role','?'))" || true
+          rm -f who.json
+      - name: SEC contact string (one request to the SEC's ticker file)
+        env:
+          SEC_USER_AGENT: ${{ secrets.SEC_USER_AGENT }}
+        run: |
+          c=$(curl -s -o /dev/null -w '%{http_code}' -A "$SEC_USER_AGENT" https://www.sec.gov/files/company_tickers.json)
+          echo "sec: HTTP $c"; [ "$c" = 200 ]

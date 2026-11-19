@@ -17,7 +17,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   scan:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04   # pinned: Playwright 1.55 cannot install on ubuntu 26.04 (19 Nov 2026)
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4

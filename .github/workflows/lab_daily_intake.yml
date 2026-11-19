@@ -84,6 +84,30 @@ jobs:
             sleep $((10 * i))
           done
           echo "could not push the intake log to checkpoint1"; exit 1
+      - name: Share-count confirmation for the list day (data/live/share_confirm.csv; display only, never fails the run)
+        # (19 Nov 2026) code/live/ops/share_confirm_build.py (lab #478): whether each stock's count is confirmed (a dated count at most 60 days
+        # old with no offering since, or two filings within 15%), with its filing and date; the passport's "Share count" words read it.
+        # It does nothing until that file is on the lab's live branch. About 40 s.
+        if: always()
+        continue-on-error: true
+        timeout-minutes: 5
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          RADAR_LIVE_DIR: ${{ github.workspace }}/data/live
+        run: |
+          if [ ! -f live-code/code/live/ops/share_confirm_build.py ]; then echo "not on live yet: nothing to do"; exit 0; fi
+          python live-code/code/live/ops/share_confirm_build.py --repo "${{ github.workspace }}" || true
+          git config user.name "lab-intake"
+          git config user.email "actions@users.noreply.github.com"
+          git add data/live/share_confirm.csv 2>/dev/null || true
+          if git diff --cached --quiet; then echo "nothing to save"; exit 0; fi
+          git commit -q -m "share confirm $(date -u +%Y-%m-%d) (lab-runner; research only, not trading advice)"
+          for i in 1 2 3; do
+            if git pull --rebase --autostash -q origin checkpoint1 && git push -q origin HEAD:checkpoint1; then exit 0; fi
+            git rebase --abort 2>/dev/null || true
+            sleep $((8 * i))
+          done
+          echo "could not save the share confirmation (nothing else is affected)"
       - name: Morning data audit (lab data/ops, never fails the run)
         if: always()
         continue-on-error: true

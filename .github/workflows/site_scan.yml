@@ -1,0 +1,58 @@
+name: Dashboard scan (three times a day)
+# (19 Nov 2026, the user: "we need this scan three times a day", "the scan focus in context") The lab's code/live/ops/site_scan.cjs
+# (branch live) opens the live dashboard like a reader and checks its content; results go to the lab's data/ops/site_scan/ on
+# checkpoint1 (latest.json and one line per scan in log.csv). Public pages only: no keys in the scan itself. About 4 billed minutes a run.
+# Research only, not trading advice.
+on:
+  schedule:
+    # GitHub starts this account's schedules 45-75 minutes late, so each time is set early:
+    - cron: "37 2 * * 2-6"    # after the night build (about 01:50 UTC)
+    - cron: "47 11 * * 1-5"   # before the 13:20 UTC pre-market check and the 14:25 UTC Day list
+    - cron: "17 18 * * 1-5"   # during the session
+  workflow_dispatch: {}
+permissions:
+  contents: read
+concurrency:
+  group: site-scan
+  cancel-in-progress: false
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: Kemo-Stock/microcap-signal-lab-data
+          ref: checkpoint1
+          token: ${{ secrets.LAB_REPO_TOKEN }}
+          sparse-checkout: data/ops
+      - uses: actions/checkout@v4
+        with:
+          repository: Kemo-Stock/microcap-signal-lab-data
+          ref: live
+          token: ${{ secrets.LAB_REPO_TOKEN }}
+          path: live-code
+          sparse-checkout: code/live/ops
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install a headless browser (Playwright, pinned)
+        run: |
+          mkdir -p "$RUNNER_TEMP/pw" && cd "$RUNNER_TEMP/pw"
+          npm init -y >/dev/null && npm i --no-audit --no-fund playwright@1.55.0 >/dev/null
+          npx playwright install --with-deps chromium >/dev/null
+      - name: Scan the dashboard (never fails the run)
+        run: NODE_PATH="$RUNNER_TEMP/pw/node_modules" node live-code/code/live/ops/site_scan.cjs data/ops/site_scan || true
+      - name: Save the result (lab checkpoint1)
+        run: |
+          git config user.name "lab-site-scan"
+          git config user.email "actions@users.noreply.github.com"
+          git add --sparse data/ops/site_scan 2>/dev/null || git add data/ops/site_scan
+          if git diff --cached --quiet; then echo "nothing to save"; exit 0; fi
+          git commit -q -m "ops: dashboard scan $(date -u +%Y-%m-%dT%H:%MZ) (lab-runner; research only, not trading advice)"
+          for i in 1 2 3 4; do
+            if git pull --rebase -q origin checkpoint1 && git push -q origin HEAD:checkpoint1; then exit 0; fi
+            git rebase --abort 2>/dev/null || true
+            sleep $((8 * i))
+          done
+          echo "could not save the scan"; exit 1

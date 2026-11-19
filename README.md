@@ -12,6 +12,7 @@ Research only, not trading advice. US micro and nano caps only.
 | `lab_daily_intake.yml` | `.github/workflows/daily_intake.yml` | 03:17 Tue–Sat |
 | `lab_weekly_inputs.yml` | `.github/workflows/spike_weekly_refresh.yml` | 13:17 Sat |
 | `lab_web_hourly.yml` | `.github/workflows/spike_hourly.yml`, only while the lab's copy is paused (bridge, user's OK 18 Nov) | every 10 min, 04:00–20:15 New York (user, 18 Nov) |
+| `site_scan.yml` | (none) the dashboard scan, three times a day (user, 19 Nov) | 02:37, 11:47, 18:17 (Tue-Sat / Mon-Fri) |
 | `check.yml` | (none) a one-minute access check, run by hand | on demand |
 
 The lab's own copies of the two jobs are disabled once the runner's copies are checked, so each job runs in one place only.

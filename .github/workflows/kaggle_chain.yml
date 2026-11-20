@@ -1,0 +1,35 @@
+name: Kaggle back-fill chain (restart when the session ends)
+# (20 Nov 2026, the user: "push everything on kaggle, run non stop till monday") The Kaggle back-fill kernel (lab-micro-history) stops by itself
+# after about 10.7 hours; this job looks every 2 hours and starts it again when it is not running. The kernel skips days already on the archive,
+# so each start goes on where the last one stopped. No keys are printed. Research only, not trading advice.
+on:
+  schedule:
+    - cron: "7 */2 * * *"
+  workflow_dispatch: {}
+permissions:
+  contents: read
+concurrency:
+  group: kaggle-chain
+  cancel-in-progress: false
+jobs:
+  chain:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      KAGGLE_USERNAME: ${{ secrets.KAGGLE_USERNAME }}
+      KAGGLE_KEY: ${{ secrets.KAGGLE_KEY }}
+      SLUG: kareemelsheikh2026/lab-micro-history
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check the Kaggle secrets are there (names only)
+        run: |
+          [ -n "$KAGGLE_USERNAME" ] && [ -n "$KAGGLE_KEY" ] || { echo "::error::KAGGLE_USERNAME / KAGGLE_KEY are not set in this repository's secrets"; exit 1; }
+      - name: Install the Kaggle command
+        run: pip install --quiet --break-system-packages kaggle==1.7.4.5 || pip install --quiet kaggle
+      - name: Start the kernel when it is not running
+        run: |
+          st=$(kaggle kernels status "$SLUG" 2>&1 | tail -1); echo "status: $st"
+          case "$st" in
+            *RUNNING*|*QUEUED*) echo "running: nothing to do"; exit 0;;
+          esac
+          kaggle kernels push -p kaggle/lab-micro-history 2>&1 | sed 's/[A-Za-z0-9_-]\{30,\}/[masked]/g' | tail -3

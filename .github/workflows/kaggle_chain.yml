@@ -18,14 +18,15 @@ jobs:
     env:
       KAGGLE_USERNAME: ${{ secrets.KAGGLE_USERNAME }}
       KAGGLE_KEY: ${{ secrets.KAGGLE_KEY }}
+      KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
       SLUG: kareemelsheikh2026/lab-micro-history
     steps:
       - uses: actions/checkout@v4
-      - name: Check the Kaggle secrets are there (names only)
+      - name: Check a Kaggle secret is there (names only)
         run: |
-          [ -n "$KAGGLE_USERNAME" ] && [ -n "$KAGGLE_KEY" ] || { echo "::error::KAGGLE_USERNAME / KAGGLE_KEY are not set in this repository's secrets"; exit 1; }
+          { [ -n "$KAGGLE_USERNAME" ] && [ -n "$KAGGLE_KEY" ]; } || [ -n "$KAGGLE_API_TOKEN" ] || { echo "::error::set KAGGLE_KEY (with KAGGLE_USERNAME) or KAGGLE_API_TOKEN in this repository's secrets"; exit 1; }
       - name: Install the Kaggle command
-        run: pip install --quiet --break-system-packages kaggle==1.7.4.5 || pip install --quiet kaggle
+        run: pip install --quiet --break-system-packages --upgrade kaggle || pip install --quiet --upgrade kaggle
       - name: Start the kernel when it is not running
         run: |
           st=$(kaggle kernels status "$SLUG" 2>&1 | tail -1); echo "status: $st"

@@ -1,0 +1,51 @@
+name: Lab share-count confirmation build (by hand)
+# (23 Nov 2026) builds data/live/share_confirm.csv for a day with the lab's code/live/ops/share_confirm_build.py (a branch of the lab), on
+# the lab's checkpoint1 data (data/live/slow_store), and keeps it as a run artifact only: nothing is committed anywhere. HF_TOKEN reads the
+# archive's daily SEC parts and Alpaca's splits. Manual start only. Research only, not trading advice.
+on:
+  workflow_dispatch:
+    inputs:
+      code_ref:
+        description: "lab branch holding share_confirm_build.py"
+        required: false
+        default: "share-label-live-1119"
+      day:
+        description: "list day (YYYY-MM-DD)"
+        required: true
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: Kemo-Stock/microcap-signal-lab-data
+          ref: ${{ inputs.code_ref }}
+          token: ${{ secrets.LAB_REPO_TOKEN }}
+          path: code-src
+          sparse-checkout: code
+      - uses: actions/checkout@v4
+        with:
+          repository: Kemo-Stock/microcap-signal-lab-data
+          ref: checkpoint1
+          token: ${{ secrets.LAB_REPO_TOKEN }}
+          path: data-src
+          sparse-checkout: data/live/slow_store
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Build
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        run: |
+          pip install -q "huggingface_hub>=0.24" pandas pyarrow
+          mkdir -p out
+          python code-src/code/live/ops/share_confirm_build.py --repo data-src --day "${{ inputs.day }}" --out out/share_confirm.csv
+          ls -l out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: share-confirm
+          path: out/share_confirm.csv
+          retention-days: 7

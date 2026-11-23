@@ -1,0 +1,56 @@
+name: Lab Colab code copies refresh (by hand)
+# (23 Nov 2026, the coordinator) The Colab notebook (lab colab/lab_daily_backfill.ipynb) downloads the lab's code from the archive,
+# full_real/colab/code/<path>. This job copies the listed files from the lab's branch (default live, the code the jobs run) to those paths,
+# in one archive commit that names the lab commit. It changes nothing else: not the notebook, not the trades-and-quotes back-fill files.
+# Manual start only. Research only, not trading advice.
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "lab branch to copy from"
+        required: false
+        default: "live"
+      files:
+        description: "space-separated paths in the lab repo"
+        required: false
+        default: "code/collect/daily/ci_intake.py code/collect/daily/filings.py code/live/radar_common.py code/collect/daily/run_daily.sh code/collect/alpaca/pull_options.py"
+permissions:
+  contents: read
+concurrency:
+  group: lab-colab-code-refresh
+  cancel-in-progress: false
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: Kemo-Stock/microcap-signal-lab-data
+          ref: ${{ inputs.ref }}
+          token: ${{ secrets.LAB_REPO_TOKEN }}
+          path: lab
+          sparse-checkout: code
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Upload the copies (one commit)
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          FILES: ${{ inputs.files }}
+          REF: ${{ inputs.ref }}
+        run: |
+          pip install -q "huggingface_hub>=0.24"
+          python - <<'PY'
+          import os, subprocess, hashlib
+          from huggingface_hub import HfApi, CommitOperationAdd
+          sha = subprocess.run(["git", "-C", "lab", "rev-parse", "--short=12", "HEAD"], capture_output=True, text=True).stdout.strip()
+          ops = []
+          for p in os.environ["FILES"].split():
+              b = open(os.path.join("lab", p), "rb").read()
+              print("%s %s %d bytes sha256 %s" % (p, os.environ["REF"], len(b), hashlib.sha256(b).hexdigest()[:16]))
+              ops.append(CommitOperationAdd(path_in_repo="full_real/colab/" + p, path_or_fileobj=b))
+          c = HfApi(token=os.environ["HF_TOKEN"]).create_commit("Kemo2026/microcap-research-archive", repo_type="dataset", operations=ops,
+              commit_message="colab code: %d files from lab %s %s (research only, not trading advice)" % (len(ops), os.environ["REF"], sha))
+          print("REFRESH_RESULT", len(ops), "files, lab", sha, "archive commit", c.oid[:10])
+          PY

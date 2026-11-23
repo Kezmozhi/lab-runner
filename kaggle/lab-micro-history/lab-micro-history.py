@@ -15,6 +15,9 @@ import glob, json, os, sys, time, shutil, subprocess
 REPO = "Kemo2026/microcap-research-archive"
 MAX_MIN = 640              # about 10.7 hours of work; the session cap is 12 hours and one session can take about 30 minutes
 OLDER_BACK = "2021-01-04"  # after the last 2.5 years, the older sessions (as the Colab cell 4)
+# (23 Nov 2026, the user: use the back-fill data now) the development window first: newest first from 30 May 2025 back to 2 Oct 2023, so the
+# registered tests can read it; Colab keeps going back from Jan 2026 (the claims keep the two apart); then the phases as before
+DEV_NEWEST, DEV_BACK = "2025-05-30", "2023-10-02"
 T0 = time.time()
 W = "/kaggle/working/lab"
 
@@ -80,8 +83,11 @@ import micro_history as MH
 left = lambda: MAX_MIN - (time.time() - T0) / 60
 res = {"ok": True, "phases": []}
 try:
-    MH.main(["--live", LIVE, "--max-min", str(max(1, left())), "--worker", "kaggle"])
-    res["phases"].append("last 2.5 years")
+    MH.main(["--live", LIVE, "--newest", DEV_NEWEST, "--back", DEV_BACK, "--max-min", str(max(1, left())), "--worker", "kaggle"])
+    res["phases"].append("development window %s back to %s" % (DEV_NEWEST, DEV_BACK))
+    if left() > 30:
+        MH.main(["--live", LIVE, "--max-min", str(max(1, left())), "--worker", "kaggle"])
+        res["phases"].append("last 2.5 years")
     if left() > 30:
         MH.main(["--live", LIVE, "--back", OLDER_BACK, "--max-min", str(max(1, left())), "--worker", "kaggle"])
         res["phases"].append("older, back to " + OLDER_BACK)

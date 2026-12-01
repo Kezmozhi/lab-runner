@@ -1,14 +1,15 @@
-name: Dashboard scan (three times a day)
-# (19 Nov 2026, the user: "we need this scan three times a day", "the scan focus in context") The lab's code/live/ops/site_scan.cjs
+name: Dashboard scan (once a day)
+# (19 Nov 2026, the user: "we need this scan three times a day"; cut to once a day on 24 Nov 2026, "apply trims", see the cron below) The lab's code/live/ops/site_scan.cjs
 # (branch live) opens the live dashboard like a reader and checks its content; results go to the lab's data/ops/site_scan/ on
 # checkpoint1 (latest.json and one line per scan in log.csv). Public pages only: no keys in the scan itself. About 4 billed minutes a run.
 # Research only, not trading advice.
 on:
   schedule:
-    # GitHub starts this account's schedules 45-75 minutes late, so each time is set early:
-    - cron: "37 2 * * 2-6"    # after the night build (about 01:50 UTC)
-    - cron: "47 11 * * 1-5"   # before the 13:20 UTC pre-market check and the 14:25 UTC Day list
-    - cron: "17 18 * * 1-5"   # during the session
+    # (24 Nov 2026, "apply trims", audit D3 R7) ONCE a day instead of three times (the 19 Nov setting): about 4 billed minutes a run, so 66 -> 22 runs
+    # a month. Kept: the weekday run before the 13:20 UTC pre-market check and the 14:25 UTC Day list. Dropped: 02:37 UTC (after the night build)
+    # and 18:17 UTC (during the session). Put a line back to restore either.
+    # GitHub starts this account's schedules 45-75 minutes late, so the time is set early:
+    - cron: "47 11 * * 1-5"
   workflow_dispatch: {}
 permissions:
   contents: read

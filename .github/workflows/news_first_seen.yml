@@ -1,0 +1,53 @@
+name: news first-seen logger (runner)
+# Moved here from the lab repo (its GitHub schedule did not fire; this account's schedules run on time). Same code (lab branch checkpoint1,
+# code/collect/news/news_first_seen.py). Logs public feeds (SEC 8-K, wires, Nasdaq halts) with the time we first saw each item.
+# State (ids already logged) lives on the lab repo's orphan branch news-state, so checkpoint1 gets no commit noise. Research only.
+# Secrets (names only): HF_TOKEN, LAB_REPO_TOKEN. No Claude usage.
+on:
+  schedule:
+    - cron: "*/15 11-23 * * 1-5"
+    - cron: "7 */3 * * 0,6"
+  workflow_dispatch: {}
+permissions:
+  contents: read
+concurrency:
+  group: news-first-seen
+  cancel-in-progress: false
+jobs:
+  collect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: Kemo-Stock/microcap-signal-lab-data
+          ref: checkpoint1
+          token: ${{ secrets.LAB_REPO_TOKEN }}
+      - uses: actions/checkout@v4
+        with:
+          repository: Kemo-Stock/microcap-signal-lab-data
+          ref: news-state
+          token: ${{ secrets.LAB_REPO_TOKEN }}
+          path: state-branch
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -q pandas pyarrow huggingface_hub
+      - name: Fetch feeds and upload new items
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        run: |
+          mkdir -p data/news_first_seen
+          cp state-branch/data/news_first_seen/state.json data/news_first_seen/state.json
+          python code/collect/news/news_first_seen.py
+      - name: Save the seen list
+        if: always()
+        working-directory: state-branch
+        run: |
+          cp ../data/news_first_seen/state.json data/news_first_seen/state.json
+          git config user.name "news-first-seen"; git config user.email "actions@users.noreply.github.com"
+          git add data/news_first_seen/state.json
+          git diff --cached --quiet && exit 0
+          git commit -qm "state $(date -u +%Y-%m-%dT%H:%MZ)"
+          for i in 1 2 3; do git pull --rebase -q origin news-state && git push -q origin HEAD:news-state && exit 0; sleep 8; done
+          exit 1

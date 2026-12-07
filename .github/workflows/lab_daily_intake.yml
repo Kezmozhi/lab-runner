@@ -67,6 +67,16 @@ jobs:
           RADAR_LIVE_DIR: ${{ github.workspace }}/data/live
         run: |
           python live-code/code/collect/daily/ci_intake.py --tmp "${RUNNER_TEMP}/intake" --log "${{ github.workspace }}/data/live/intake_log.csv" --live "${{ github.workspace }}/data/live"
+      - uses: actions/checkout@v4
+        if: always()
+        with:
+          path: runner-code
+      - name: Spike table of the day (data/live/spike_daily, never fails the run)
+        if: always()
+        continue-on-error: true
+        run: |
+          D=$(find "${RUNNER_TEMP}/intake" -type d -name prices -path "*daily_*" | sort | tail -1)
+          if [ -n "$D" ]; then python runner-code/scripts/spike_table.py "$D" "${{ github.workspace }}/data/live/spike_daily" "${RUNNER_TEMP}/intake/targets.csv" || true; else echo "no price chunks"; fi
       - name: Save the intake log (lab checkpoint1)
         if: always()
         run: |
@@ -76,6 +86,7 @@ jobs:
           git add data/live/reddit_intake_state.json 2>/dev/null || true
           git add data/live/shadow/reddit 2>/dev/null || true
           git add data/live/chatter 2>/dev/null || true
+          git add data/live/spike_daily 2>/dev/null || true
           if git diff --cached --quiet; then echo "no log row"; exit 0; fi
           git commit -q -m "Lab daily intake: log $(date -u +%Y-%m-%d) (lab-runner; research only, not trading advice)"
           for i in 1 2 3 4; do

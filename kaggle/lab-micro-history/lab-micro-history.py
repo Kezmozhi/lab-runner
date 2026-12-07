@@ -86,6 +86,14 @@ res = {"ok": True, "phases": [], "window": [DEV_NEWEST, DEV_BACK]}
 try:
     MH.main(["--live", LIVE, "--newest", DEV_NEWEST, "--back", DEV_BACK, "--max-min", str(max(1, left())), "--worker", "kaggle"])
     res["phases"].append("development window %s back to %s" % (DEV_NEWEST, DEV_BACK))
+    # (7 Dec 2026, the user: "if kaggle done, make it complete colab tasks") the dev-B window is finished, so this worker now takes the
+    # seen-period gap from the OLD end (Colab works the same gap from 8 Oct 2025 downwards; the claims keep them apart), then the 2026 gaps
+    # (30 Jan 2026). Stored sessions are skipped; nothing outside full_real/micro_hist/ is written.
+    for _lbl, _args in (("seen period gap, oldest first (2025-07-01 to 2025-12-31)", ["--newest", "2025-12-31", "--back", "2025-07-01", "--oldest-first"]),
+                        ("2026 gaps (2026-01-02 to 2026-11-27)", ["--newest", "2026-11-27", "--back", "2026-01-02"])):
+        if left() > 30:
+            MH.main(["--live", LIVE] + _args + ["--max-min", str(max(1, left())), "--worker", "kaggle"])
+            res["phases"].append(_lbl)
     if EXTRA_PHASES and left() > 30:
         MH.main(["--live", LIVE, "--max-min", str(max(1, left())), "--worker", "kaggle"])
         res["phases"].append("last 2.5 years")

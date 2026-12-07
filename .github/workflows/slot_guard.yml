@@ -1,0 +1,25 @@
+name: Missed-slot guard (starts lab workflows whose schedule did not fire)
+# 7 Dec 2026 audit item N1: GitHub did not fire the lab repo's scheduled Shariah daily, watchdog, judge inputs (twice) and borrow runs, so the
+# pre-market judge read 2-day-old inputs. This runs from the runner repo every 15 minutes on weekdays, reads the lab workflows' last runs
+# and starts (workflow_dispatch on main) any whose slot passed 25 minutes ago with no run since. See scripts/slot_guard.py. It never fails
+# the run. It needs LAB_REPO_TOKEN with Actions write on the lab repo; with read-only access it reports that and does nothing.
+# Research only, not trading advice.
+on:
+  schedule:
+    - cron: "*/15 5-18 * * 1-5"
+  workflow_dispatch: {}
+permissions:
+  contents: read
+concurrency:
+  group: slot-guard
+  cancel-in-progress: false
+jobs:
+  guard:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+      - name: Start missed slots
+        env:
+          LAB_REPO_TOKEN: ${{ secrets.LAB_REPO_TOKEN }}
+        run: python3 scripts/slot_guard.py || true

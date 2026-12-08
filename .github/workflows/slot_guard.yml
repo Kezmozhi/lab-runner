@@ -7,9 +7,11 @@ name: Missed-slot guard (starts lab workflows whose schedule did not fire)
 on:
   schedule:
     - cron: "*/15 5-18 * * 1-5"
+    - cron: "*/15 21 * * 1-5"      # (9 Dec) the late borrow slot (20:47 UTC) on the runner
   workflow_dispatch: {}
 permissions:
   contents: read
+  actions: write                     # (9 Dec) starts this repo's own missed runs (borrow, Shariah) with GITHUB_TOKEN
 concurrency:
   group: slot-guard
   cancel-in-progress: false
@@ -22,4 +24,5 @@ jobs:
       - name: Start missed slots
         env:
           LAB_REPO_TOKEN: ${{ secrets.LAB_REPO_TOKEN }}
+          GITHUB_TOKEN: ${{ github.token }}
         run: python3 scripts/slot_guard.py || true

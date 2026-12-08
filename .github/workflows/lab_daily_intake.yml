@@ -51,7 +51,7 @@ jobs:
       # uploads to the private archive full_real/alpaca/ (docs/alpaca_inventory_2026-11-18.md). It never fails or blocks the intake.
       - name: Alpaca daily snapshots (assets, open interest, screener, auctions, corporate actions, one-minute bars)
         continue-on-error: true
-        timeout-minutes: 15
+        timeout-minutes: 21    # (9 Dec) the options snapshot now asks every expiry (lab PR #719): its parts add up to 19 minutes
         env:
           ALPACA_KEY_ID: ${{ secrets.ALPACA_KEY_ID }}
           ALPACA_SECRET: ${{ secrets.ALPACA_SECRET }}

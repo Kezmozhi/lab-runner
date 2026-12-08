@@ -1,0 +1,70 @@
+name: Data completeness guard (Zero-Gap Data Plan)
+# 9 Dec 2026, Zero-Gap Data Plan steps 2 and 3. Twice a day, every day, this checks each tracked data source against its target
+# (present, at least the floor share of its 20-session median, before its deadline) and writes the ledger data/ops/completeness.json
+# on the lab repo's checkpoint1, with its cache and repair record. Sunday's 13:07 run (or a dispatch with full) checks every date
+# since each source's start. When a recent intake session is missing past its deadline it restarts this repo's daily intake for that
+# session (at most 3 tries, 6 hours apart). Counts only: no outcome, label or return is read, and nothing is written to the archive.
+# The lab watchdog marks the guard late if no new ledger arrives for 14 hours. See scripts/completeness_guard.py.
+# Research only, not trading advice.
+on:
+  schedule:
+    - cron: "7 1 * * *"
+    - cron: "7 13 * * *"
+  workflow_dispatch:
+    inputs:
+      full:
+        description: "Check every date since each source's start (true/false)"
+        required: false
+        default: "false"
+      repair:
+        description: "Restart the intake for recent missing sessions (true/false)"
+        required: false
+        default: "true"
+permissions:
+  contents: read
+  actions: write
+concurrency:
+  group: completeness-guard
+  cancel-in-progress: false
+jobs:
+  guard:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: Kemo-Stock/microcap-signal-lab-data
+          ref: checkpoint1
+          token: ${{ secrets.LAB_REPO_TOKEN }}
+          sparse-checkout: data/ops
+      - uses: actions/checkout@v4
+        with:
+          path: runner-code
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Install (huggingface_hub, pyarrow)
+        run: pip install -q huggingface_hub pyarrow
+      - name: Check every source
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          RUNNER_DISPATCH_TOKEN: ${{ github.token }}
+        run: |
+          ARGS=""
+          if [ "${{ inputs.full }}" = "true" ] || { [ "$(date -u +%u)" = "7" ] && [ "$(date -u +%H)" = "13" ]; }; then ARGS="--full"; fi
+          if [ "${{ inputs.repair }}" = "false" ]; then ARGS="$ARGS --no-repair"; fi
+          python runner-code/scripts/completeness_guard.py --lab "${{ github.workspace }}" $ARGS
+      - name: Save the ledger (lab checkpoint1)
+        if: always()
+        run: |
+          git config user.name "lab-completeness"
+          git config user.email "actions@users.noreply.github.com"
+          git add data/ops/completeness.json data/ops/completeness_cache.json data/ops/completeness_repair.json 2>/dev/null || true
+          if git diff --cached --quiet; then echo "nothing to save"; exit 0; fi
+          git commit -q -m "ops: data completeness ledger $(date -u +%Y-%m-%dT%H:%MZ) (lab-runner; research only, not trading advice)"
+          for i in 1 2 3 4; do
+            if git pull --rebase -q origin checkpoint1 && git push -q origin HEAD:checkpoint1; then exit 0; fi
+            git rebase --abort 2>/dev/null || true
+            sleep $((10 * i))
+          done
+          echo "could not save the ledger"; exit 1

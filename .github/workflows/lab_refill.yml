@@ -55,6 +55,7 @@ jobs:
             code/live
             data/live
             data/ops
+          persist-credentials: true
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
@@ -76,3 +77,23 @@ jobs:
         run: |
           python3 -u -I live-code/code/collect/fill/refill.py --live lab/data/live --registry lab/data/ops/source_registry.json --max-min 60 \
             ${UNITS:+--units "$UNITS"}
+      # (9 Dec 2026, Zero-Gap closing table) data/live/halts/halts.csv, the hard-events gate's fallback, stopped on 11 Nov: its refresh script
+      # (halts_refresh.py, 1 Dec) was never wired in. Each run merges the newest feed snapshot (data/live/judge_inputs/halts.json) into it and
+      # commits it to checkpoint1. No network, no key; never fails the run.
+      - name: halts.csv refresh (checkpoint1)
+        if: always()
+        continue-on-error: true
+        working-directory: lab
+        run: |
+          python3 -I code/live/ops/halts_refresh.py --live data/live || true
+          git config user.name "lab-refill"
+          git config user.email "actions@users.noreply.github.com"
+          git add data/live/halts/halts.csv 2>/dev/null || true
+          if git diff --cached --quiet; then echo "halts.csv: nothing new"; exit 0; fi
+          git commit -q -m "halts.csv refresh $(date -u +%Y-%m-%d) (lab-runner; research only, not trading advice)"
+          for i in 1 2 3; do
+            if git pull --rebase -q origin checkpoint1 && git push -q origin HEAD:checkpoint1; then exit 0; fi
+            git rebase --abort 2>/dev/null || true
+            sleep $((8 * i))
+          done
+          echo "could not push halts.csv"

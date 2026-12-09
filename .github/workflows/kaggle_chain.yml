@@ -5,6 +5,7 @@ name: Kaggle back-fill chain (restart when the session ends)
 on:
   schedule:
     - cron: "7 */6 * * *"   # (9 Dec 2026, runner minutes, audit 3) every 6 h (was 4): the kernel runs about 10.7 h a session
+    - cron: "41 6,7 * * 2-6"  # (9 Dec 2026, Zero-Gap refills) two ticks inside the main-key refill window (after the night intake, before 03:45 New York)
   workflow_dispatch: {}
 permissions:
   contents: read
@@ -20,6 +21,7 @@ jobs:
       KAGGLE_KEY: ${{ secrets.KAGGLE_KEY }}
       KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
       SLUG: kareemelsheikh2026/lab-micro-history
+      HF_TOKEN: ${{ secrets.HF_TOKEN }}
     steps:
       - uses: actions/checkout@v4
       - name: Check a Kaggle secret is there (names only)
@@ -34,3 +36,24 @@ jobs:
             *RUNNING*|*QUEUED*) echo "running: nothing to do"; exit 0;;
           esac
           kaggle kernels push -p kaggle/lab-micro-history 2>&1 | sed 's/[A-Za-z0-9_-]\{30,\}/[masked]/g' | tail -3
+      # (9 Dec 2026, Zero-Gap Data Plan "Auto-repair") the lab-refill kernel: pushed when the archive queue (ops/completeness/queue.json, written by
+      # the completeness guard) has an entry to try now inside its key window and lab-refill is not running. Its code is packed from the lab's
+      # live branch at each push (scripts/refill_chain.py), so no copy is refreshed by hand; the kernel gets no GitHub token. Never fails the job.
+      - uses: actions/checkout@v4
+        with:
+          repository: Kemo-Stock/microcap-signal-lab-data
+          ref: live
+          token: ${{ secrets.LAB_REPO_TOKEN }}
+          path: live-code
+          sparse-checkout: code
+      - name: Lab refill (push lab-refill when the queue has a due entry)
+        continue-on-error: true
+        run: |
+          pip install --quiet --break-system-packages pandas pyarrow huggingface_hub requests 2>/dev/null || pip install --quiet pandas pyarrow huggingface_hub requests
+          if ! python3 scripts/refill_chain.py due live-code; then exit 0; fi
+          st=$(kaggle kernels status kareemelsheikh2026/lab-refill 2>&1 | tail -1); echo "lab-refill status: $st"
+          case "$st" in
+            *RUNNING*|*QUEUED*) echo "lab-refill running: nothing to do"; exit 0;;
+          esac
+          python3 scripts/refill_chain.py build live-code "${RUNNER_TEMP}/lab-refill"
+          kaggle kernels push -p "${RUNNER_TEMP}/lab-refill" 2>&1 | sed 's/[A-Za-z0-9_-]\{30,\}/[masked]/g' | tail -3

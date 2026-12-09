@@ -1,0 +1,116 @@
+name: Spike Radar Web, night build (moved from the lab)
+# The dashboard's night data build (code/live/webapp/nightly_push.py, branch live of the lab repo), moved here on 9 Dec 2026 to save the
+# lab account's GitHub minutes (about 9 of the lab night job's 22 minutes; this repo is public, so its minutes are free).
+# The lab's night job (spike_nightly.yml) still runs the night list and saves its bars; it now uploads them as the artifact "webapp-bars".
+# This job looks for the newest successful lab night run that has that artifact and that this job has not built yet, downloads the bars,
+# checks out the lab's records (checkpoint1, data/live) and runs the same script with the same settings. Display only: no list content,
+# ranking or message changes. Research only, not trading advice.
+on:
+  schedule:
+    # Every 15 minutes through the New York evening and night (winter and summer): 21:00-23:45 UTC Mon-Fri, 00:00-05:45 UTC Tue-Sat.
+    - cron: "*/15 21-23 * * 1-5"
+    - cron: "*/15 0-5 * * 2-6"
+  workflow_dispatch: {}
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: spike-radar-web-night
+  cancel-in-progress: false
+jobs:
+  night:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Is there a lab night run whose bars are not built yet?
+        id: find
+        env:
+          LAB_REPO_TOKEN: ${{ secrets.LAB_REPO_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -u
+          api=https://api.github.com/repos/Kemo-Stock/microcap-signal-lab-data
+          since=$(date -u -d '-20 hours' +%Y-%m-%dT%H:%M:%SZ)
+          runs=$(curl -s -H "Authorization: Bearer $LAB_REPO_TOKEN" "$api/actions/workflows/spike_nightly.yml/runs?status=success&per_page=10&created=%3E%3D$since" \
+            | python3 -c "import json,sys; print(' '.join(str(r['id']) for r in json.load(sys.stdin).get('workflow_runs',[])))" 2>/dev/null || true)
+          echo "successful lab night runs in the last 20 hours: ${runs:-none}"
+          for id in $runs; do
+            art=$(curl -s -H "Authorization: Bearer $LAB_REPO_TOKEN" "$api/actions/runs/$id/artifacts?name=webapp-bars" \
+              | python3 -c "import json,sys; a=[x for x in json.load(sys.stdin).get('artifacts',[]) if not x.get('expired')]; print(a[0]['id'] if a else '')" 2>/dev/null || true)
+            [ -n "$art" ] || { echo "run $id: no bars artifact (skipped by its gate, or an older job version)"; continue; }
+            done_n=$(curl -s -H "Authorization: Bearer $GH_TOKEN" "https://api.github.com/repos/${GITHUB_REPOSITORY}/actions/artifacts?name=web-night-built-$id&per_page=1" \
+              | python3 -c "import json,sys; print(json.load(sys.stdin).get('total_count',0))" 2>/dev/null || echo 0)
+            if [ "$done_n" != "0" ]; then echo "run $id: already built"; continue; fi
+            echo "run $id: bars artifact $art, not built yet"
+            echo "go=true" >> "$GITHUB_OUTPUT"; echo "run=$id" >> "$GITHUB_OUTPUT"; echo "art=$art" >> "$GITHUB_OUTPUT"
+            exit 0
+          done
+          echo "go=false" >> "$GITHUB_OUTPUT"; echo "nothing to build"
+      - name: Download the bars
+        if: steps.find.outputs.go == 'true'
+        env:
+          LAB_REPO_TOKEN: ${{ secrets.LAB_REPO_TOKEN }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/bars"
+          curl -sfL -H "Authorization: Bearer $LAB_REPO_TOKEN" -o "$RUNNER_TEMP/bars.zip" \
+            "https://api.github.com/repos/Kemo-Stock/microcap-signal-lab-data/actions/artifacts/${{ steps.find.outputs.art }}/zip"
+          unzip -o -q "$RUNNER_TEMP/bars.zip" -d "$RUNNER_TEMP/bars"
+          ls -la "$RUNNER_TEMP/bars"
+          test -f "$RUNNER_TEMP/bars/webapp_bars.npz" && test -f "$RUNNER_TEMP/bars/webapp_bars.json"
+      - uses: actions/checkout@v4
+        if: steps.find.outputs.go == 'true'
+        with:
+          repository: Kemo-Stock/microcap-signal-lab-data
+          ref: checkpoint1
+          token: ${{ secrets.LAB_REPO_TOKEN }}
+          path: lab
+          sparse-checkout: data/live
+      - uses: actions/checkout@v4
+        if: steps.find.outputs.go == 'true'
+        with:
+          repository: Kemo-Stock/microcap-signal-lab-data
+          ref: live
+          token: ${{ secrets.LAB_REPO_TOKEN }}
+          path: live-code
+          sparse-checkout: code
+      - uses: actions/setup-python@v5
+        if: steps.find.outputs.go == 'true'
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: live-code/code/live/requirements-ci-hf.txt
+      - name: Install (as the lab night job; pip cache from the pinned list)
+        if: steps.find.outputs.go == 'true'
+        run: pip install -r live-code/code/live/requirements-ci-hf.txt
+      - name: Filing dates cache (shared across nights)
+        if: steps.find.outputs.go == 'true'
+        uses: actions/cache@v4
+        with:
+          path: lab/data/live/catalyst/dates_cache
+          key: dates-cache-${{ github.run_id }}
+          restore-keys: dates-cache-
+      - name: Web app data (Cloudflare page), same script and settings as the lab night job had
+        if: steps.find.outputs.go == 'true'
+        timeout-minutes: 22
+        env:
+          ALPACA_KEY_ID: ${{ secrets.ALPACA_KEY_ID }}
+          ALPACA_SECRET: ${{ secrets.ALPACA_SECRET }}
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          GITHUB_TOKEN: ${{ secrets.LAB_REPO_TOKEN }}
+          SEC_USER_AGENT: ${{ secrets.SEC_USER_AGENT }}
+          MICROCAP_FILINGS: "on"
+          MICROCAP_DATES_CACHE: ${{ github.workspace }}/lab/data/live/catalyst/dates_cache
+          RADAR_LIVE_DIR: ${{ github.workspace }}/lab/data/live
+          WEBAPP_BARS: ${{ runner.temp }}/bars/webapp_bars.npz
+        run: |
+          python live-code/code/live/webapp/nightly_push.py | tee "$RUNNER_TEMP/push.log"
+          grep -q "uploaded " "$RUNNER_TEMP/push.log"
+      - name: Mark this lab run as built
+        if: steps.find.outputs.go == 'true' && success()
+        run: echo "${{ steps.find.outputs.run }}" > "$RUNNER_TEMP/built.txt"
+      - uses: actions/upload-artifact@v4
+        if: steps.find.outputs.go == 'true' && success()
+        with:
+          name: web-night-built-${{ steps.find.outputs.run }}
+          path: ${{ runner.temp }}/built.txt
+          retention-days: 5

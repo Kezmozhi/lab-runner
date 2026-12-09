@@ -95,10 +95,10 @@ jobs:
             sleep $((10 * i))
           done
           echo "could not push the intake log to checkpoint1"; exit 1
-      - name: Morning data audit (lab data/ops, never fails the run)
+      - name: Morning data audit and completeness guard (lab data/ops, never fails the run)
         if: always()
         continue-on-error: true
-        timeout-minutes: 6
+        timeout-minutes: 12    # (9 Dec, Zero-Gap) the guard adds up to about 3 minutes (registry units, footers within a 150 s budget, archive event log)
         env:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
           LAB_REPO_TOKEN: ${{ secrets.LAB_REPO_TOKEN }}

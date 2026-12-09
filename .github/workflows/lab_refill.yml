@@ -4,7 +4,7 @@ name: Lab refill and 5-minute top-up (runner)
 #  1. the 5-minute top-up writer (the lab's code/collect/fill/intraday5m_topup.py, branch checkpoint1): every closed session not on the archive yet
 #     (full_real/intraday5m_topup/<day>.parquet); the Colab cell that wrote it closed on 7 Dec;
 #  2. refill.py (branch live): the units given as input (source:unit,...) or, with no input, the archive queue the completeness guard writes.
-# Same concurrency group as the daily intake (never two Alpaca writers of the lab at once); Tuesday to Saturday only. Never prints a key; the
+# Its own concurrency group (the back-fill key is another Alpaca account; claims keep units apart); Tuesday to Saturday only. Never prints a key; the
 # log holds counts and dates only. Research only, not trading advice.
 on:
   schedule:
@@ -22,8 +22,8 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: lab-daily-intake
-  cancel-in-progress: false
+  group: lab-refill          # (9 Dec) its own group: in the intake's group a waiting refill was cancelled by the next intake dispatch; the
+  cancel-in-progress: false  # back-fill key is a different Alpaca account, and the writers' claims keep two runs off one unit
 jobs:
   refill:
     runs-on: ubuntu-latest

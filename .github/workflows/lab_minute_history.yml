@@ -1,0 +1,43 @@
+name: Lab one-minute bars history (runner)
+# (9 Dec 2026) The one-minute bars MONTH history (back to 2018-01, filled newest first) used to wait for the user's Colab "Run all". It runs here now, weekly,
+# on this public repo (free minutes), from the lab's live branch. Resumable: a unit already on the archive is skipped; each run stops by itself after --max-min.
+# The daily runner step (lab_daily_intake.yml) keeps taking the day units. Research only, not trading advice.
+on:
+  schedule:
+    - cron: "23 3 * * 0"      # Sunday 03:23 UTC: no live job runs then, the week list goes out at 15:00 UTC
+  workflow_dispatch: {}
+permissions:
+  contents: read
+concurrency:
+  group: lab-minute-history
+  cancel-in-progress: false
+jobs:
+  bars:
+    runs-on: ubuntu-latest
+    timeout-minutes: 175
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: Kemo-Stock/microcap-signal-lab-data
+          ref: live
+          token: ${{ secrets.LAB_REPO_TOKEN }}
+          path: live-code
+      - uses: actions/checkout@v4
+        with:
+          repository: Kemo-Stock/microcap-signal-lab-data
+          ref: checkpoint1
+          token: ${{ secrets.LAB_REPO_TOKEN }}
+          path: lab
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: live-code/code/live/requirements-ci-hf.txt
+      - run: pip install -r live-code/code/live/requirements-ci-hf.txt
+      - name: One-minute bars, month units (newest first)
+        env:
+          ALPACA_KEY_ID: ${{ secrets.ALPACA_KEY_ID }}
+          ALPACA_SECRET: ${{ secrets.ALPACA_SECRET }}
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          ALPACA_WORKER: runner
+        run: python3 -u -I live-code/code/collect/alpaca/pull_minute_bars.py --live "${{ github.workspace }}/lab/data/live" --max-min 150 --rate-busy 30 --rate-idle 60

@@ -26,4 +26,16 @@ chk("the 1st: paused optional ones come back", B.decide(2300, dict(st, **{"site_
 chk("lists, collectors and optional do not overlap", set(B.LISTS) & set(B.COLLECTORS) | set(B.OPTIONAL) & (set(B.LISTS) | set(B.COLLECTORS)), set())
 chk("jobs: each rounds up, skipped free", B.job_minutes({"jobs": [{"started_at": "2026-12-08T23:27:37Z", "completed_at": "2026-12-08T23:28:47Z"},
     {"started_at": "2026-12-08T23:30:00Z", "completed_at": "2026-12-08T23:30:20Z"}, {"started_at": "x", "completed_at": "y", "conclusion": "skipped"}]}), 3)
+chk("public repo: nothing to guard", B.is_public({"private": False, "visibility": "public"}), True)
+chk("private repo: guarded", B.is_public({"private": True, "visibility": "private"}), False)
+chk("unknown (failed read): guarded", B.is_public({}), False)
+_calls = []
+def _fake_api(path, token, data=None, method=None):
+    _calls.append(path)
+    return {"private": False, "visibility": "public"} if path == "" else (_ for _ in ()).throw(AssertionError("must not be called"))
+_real, B.api = B.api, _fake_api
+os.environ["GITHUB_TOKEN"] = "x"
+B.main([])
+chk("public: only the visibility is read, no run, no disable", _calls, [""])
+B.api = _real
 print("%d failed" % len(bad)); [print(b) for b in bad]; sys.exit(1 if bad else 0)

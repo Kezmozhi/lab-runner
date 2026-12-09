@@ -22,7 +22,8 @@ WINDOW_D = 7
 
 
 def api(path, token, data=None, method=None):
-    req = urllib.request.Request("https://api.github.com/repos/%s/%s" % (REPO, path), data=data,
+    url = "https://api.github.com/repos/%s" % REPO + ("/" + path if path else "")
+    req = urllib.request.Request(url, data=data,
                                  method=method or ("POST" if data is not None else "GET"),
                                  headers={"Authorization": "Bearer " + token, "Accept": "application/vnd.github+json"})
     with urllib.request.urlopen(req, timeout=30) as r:
@@ -85,6 +86,11 @@ def decide(proj, states, now, paused_before, ahead=None):
     return acts
 
 
+def is_public(repo_json):
+    """(9 Dec) a public repository has unlimited free Actions minutes: then this guard does nothing"""
+    return bool(repo_json) and (repo_json.get("private") is False or repo_json.get("visibility") == "public")
+
+
 def main(argv):
     dry = "--dry" in argv
     now = dt.datetime.now(dt.timezone.utc)
@@ -95,6 +101,15 @@ def main(argv):
         print("RUNNER_BUDGET no GITHUB_TOKEN: nothing done")
         return 0
     try:
+        try:
+            repo = api("", token)
+        except Exception as e:                                        # unknown visibility: guard as a private repository
+            print("RUNNER_BUDGET visibility not read (%s): guarded as private" % str(e)[:60])
+            repo = {}
+        if is_public(repo):
+            print("RUNNER_BUDGET " + json.dumps({"asof": now.strftime("%Y-%m-%dT%H:%MZ"), "public": True,
+                                                 "note": "public repository: unlimited minutes, nothing paused"}))
+            return 0
         start = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
         runs, page = [], 1
         while True:

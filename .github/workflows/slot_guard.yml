@@ -26,3 +26,11 @@ jobs:
           LAB_REPO_TOKEN: ${{ secrets.LAB_REPO_TOKEN }}
           GITHUB_TOKEN: ${{ github.token }}
         run: python3 scripts/slot_guard.py || true
+      # (9 Dec 2026, Zero-Gap audit 3 item 3) once a day (the 06:00-06:29 UTC runs): this account's month projection; past 1,950 the dashboard
+      # scan, past 1,990 the 10-minute web bridge, is disabled to the 1st. Lists, collectors and refills are never paused. Never fails the run.
+      - name: Runner minutes guard (once a day)
+        if: always()
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          if [ "$(date -u +%H)" = "06" ] && [ "$(date -u +%M)" -lt 30 ]; then python3 scripts/runner_budget.py || true; else echo "not the daily slot"; fi

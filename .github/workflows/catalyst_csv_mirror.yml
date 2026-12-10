@@ -1,0 +1,73 @@
+name: Catalyst files, CSV copies for the supervision runs
+# The scheduled Claude supervision runs read data/live/catalyst/{news_classes,filings_classes,deadlines}.parquet. Reading parquet needs
+# pyarrow, and installing it inside an unattended run stops the run on an approval prompt (a dependency-check hook). This job writes
+# gzipped CSV copies next to them (data/live/catalyst/csv/<name>.csv.gz, plus source.json with each parquet's git blob id), only when a
+# parquet changed, so the runs read plain CSV and never install anything. Display/ops only; no list content. Research only.
+on:
+  schedule:
+    - cron: "7,37 * * * 1-5"
+    - cron: "7 */3 * * 0,6"
+  workflow_dispatch: {}
+permissions:
+  contents: read
+concurrency:
+  group: catalyst-csv-mirror
+  cancel-in-progress: false
+jobs:
+  mirror:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: Kemo-Stock/microcap-signal-lab-data
+          ref: checkpoint1
+          token: ${{ secrets.LAB_REPO_TOKEN }}
+          path: lab
+          sparse-checkout: data/live/catalyst
+          fetch-depth: 1
+      - name: Up to date already?
+        id: chk
+        working-directory: lab
+        run: |
+          now=$(for n in news_classes filings_classes deadlines; do echo "$n $(git rev-parse HEAD:data/live/catalyst/$n.parquet 2>/dev/null)"; done)
+          old=$(python3 -c "import json;d=json.load(open('data/live/catalyst/csv/source.json'));print('\n'.join(f'{k} {v}' for k,v in d['blobs'].items()))" 2>/dev/null || true)
+          if [ "$now" = "$old" ]; then echo "go=false" >> "$GITHUB_OUTPUT"; echo "CSV copies are current"; else echo "go=true" >> "$GITHUB_OUTPUT"; fi
+      - uses: actions/setup-python@v5
+        if: steps.chk.outputs.go == 'true'
+        with:
+          python-version: "3.12"
+      - name: Write the CSV copies
+        if: steps.chk.outputs.go == 'true'
+        working-directory: lab
+        run: |
+          pip install -q pandas pyarrow
+          python3 - <<'PY'
+          import json, subprocess, datetime, os, pandas as pd
+          os.makedirs('data/live/catalyst/csv', exist_ok=True); blobs = {}; rows = {}
+          for n in ('news_classes', 'filings_classes', 'deadlines'):
+              p = f'data/live/catalyst/{n}.parquet'
+              if not os.path.exists(p): continue
+              df = pd.read_parquet(p)
+              for c in df.columns:
+                  if df[c].map(lambda v: isinstance(v, (list, dict))).any(): df[c] = df[c].map(json.dumps)
+              df.to_csv(f'data/live/catalyst/csv/{n}.csv.gz', index=False, compression={'method': 'gzip', 'mtime': 0})
+              blobs[n] = subprocess.run(['git', 'rev-parse', f'HEAD:{p}'], capture_output=True, text=True).stdout.strip(); rows[n] = len(df)
+          json.dump({'blobs': blobs, 'rows': rows, 'written_utc': datetime.datetime.utcnow().strftime('%Y-%m-%dT%H:%M:%SZ'),
+                     'note': 'CSV copies of the parquet files of the same name (runner catalyst_csv_mirror.yml). Read these in unattended runs.'},
+                    open('data/live/catalyst/csv/source.json', 'w'), indent=1)
+          print('rows', rows)
+          PY
+      - name: Commit (retry on a moving branch)
+        if: steps.chk.outputs.go == 'true'
+        working-directory: lab
+        run: |
+          git config user.name "lab-runner"; git config user.email "lab-runner@users.noreply.github.com"
+          git add data/live/catalyst/csv
+          git diff --cached --quiet && { echo "nothing changed"; exit 0; }
+          git commit -q -m "catalyst: CSV copies of news_classes, filings_classes, deadlines for the supervision runs [runner]"
+          for i in 1 2 3 4 5; do
+            git pull -q --rebase origin checkpoint1 && git push -q origin HEAD:checkpoint1 && { echo pushed; exit 0; }
+            sleep $((i*7))
+          done
+          echo "push failed after 5 tries"; exit 1

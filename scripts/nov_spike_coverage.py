@@ -28,14 +28,20 @@ for base in ("https://api.alpaca.markets", "https://paper-api.alpaca.markets"):
 A = pd.DataFrame(assets)[["symbol", "name", "exchange", "status", "tradable"]].drop_duplicates("symbol")
 print("assets", len(A), A.exchange.value_counts().to_dict(), flush=True)
 # 2. daily bars, split-adjusted, 1 Aug to 28 Nov 2026 (Aug-Oct only to know first trade dates and previous closes)
-rows = []; syms = A.symbol.tolist()
+rows = []; syms = [x for x in A[A.exchange != "OTC"].symbol if re.fullmatch(r"[A-Z]{1,5}(\.[A-Z])?", x)]   # OTC is outside the universe by design
+print("symbols for bars", len(syms), flush=True)
 for i in range(0, len(syms), 200):
-    tok = None
+    tok = None; batch = syms[i:i + 200]
     while True:
-        p = {"symbols": ",".join(syms[i:i + 200]), "timeframe": "1Day", "start": "2026-08-01", "end": "2026-11-28",
+        p = {"symbols": ",".join(batch), "timeframe": "1Day", "start": "2026-08-01", "end": "2026-11-28",
              "feed": "sip", "adjustment": "split", "limit": 10000}
         if tok: p["page_token"] = tok
         r = get("https://data.alpaca.markets/v2/stocks/bars", p); j = r.json() if r.status_code == 200 else {}
+        if r.status_code == 400 and "invalid symbol" in r.text:
+            bad = r.text.split("invalid symbol:")[-1].strip().strip('"}').strip(); batch = [x for x in batch if x != bad]; tok = None
+            print("dropped invalid symbol", bad, flush=True)
+            if batch: continue
+            break
         if r.status_code != 200: print("bars error", r.status_code, r.text[:200], flush=True); break
         for s, bars in (j.get("bars") or {}).items():
             rows += [(s, b["t"][:10], b["h"], b["c"], b["v"]) for b in bars]

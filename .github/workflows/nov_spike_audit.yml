@@ -1,0 +1,42 @@
+name: November missed-spike coverage audit (one-off)
+# Plan claude/plan_november_spikes_2026-12-09.md part 1: coverage state and cause only, no scores, ranks or hit rates. Research only.
+on:
+  workflow_dispatch: {}
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: Kemo-Stock/microcap-signal-lab-data
+          ref: checkpoint1
+          token: ${{ secrets.LAB_REPO_TOKEN }}
+          path: lab
+          sparse-checkout: data/live/night
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -q pandas pyarrow requests huggingface_hub
+      - name: Audit
+        env:
+          AK: ${{ secrets.ALPACA_BACKFILL_KEY_ID }}
+          AS: ${{ secrets.ALPACA_BACKFILL_SECRET }}
+          SEC_UA: ${{ secrets.SEC_USER_AGENT }}
+        run: python scripts/nov_spike_coverage.py lab/data/live/night out
+      - name: Save to the archive (new folder only)
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        run: |
+          python - <<'PY'
+          from huggingface_hub import HfApi
+          HfApi(token=__import__('os').environ['HF_TOKEN']).upload_folder(folder_path='out', path_in_repo='studies/nov_spike_coverage_2026-12-10',
+              repo_id='Kemo2026/microcap-research-archive', repo_type='dataset', commit_message='November missed-spike coverage audit (coverage only)')
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nov-spike-coverage
+          path: out

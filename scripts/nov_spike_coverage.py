@@ -100,6 +100,7 @@ R = pd.DataFrame(out)
 def size(v):
     try: v = float(v)
     except (TypeError, ValueError): return "unknown"
+    if v != v: return "unknown"   # NaN: no size found
     return "under 60M" if v < 60 else ("60-300M" if v < 300 else "over 300M")
 R["size"] = R.mcap_musd.map(size)
 R = R[R["size"] != "over 300M"]

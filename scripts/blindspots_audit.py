@@ -9,8 +9,9 @@ Reads INPUT files only (no outcome, list or performance file) from the private a
 Filings are read from every intake folder full_real/updates/daily_*/sec/filings.parquet and de-duplicated by accession (a day's filings
 can sit in two folders: the intake overlaps three days).
 Output: a table on stdout (counts only), out/blindspots.json, and with --write the backfill manifests
-ops/manifests/<source>/<stamp>_backfill.jsonl (code/live/ops/manifest.py format) in ONE archive commit, so the completeness guard can
-evaluate the history. HF_TOKEN from the environment only; never printed.
+ops/manifests/<source>/<stamp>_backfill.jsonl (code/live/ops/manifest.py format; sources sec_8k_items, sec_13dg, sec_form25,
+short_interest_settlement) in ONE archive commit, so the completeness guard can evaluate the history (news first-seen is read from file
+names by the guard: report only). HF_TOKEN from the environment only; never printed.
 usage: python3 -I scripts/blindspots_audit.py out [--write] [--from 2026-11-02] [--to 2026-12-11]
 """
 import os, io, sys, json, argparse, datetime as dt
@@ -88,8 +89,9 @@ def main(argv=None):
             print("unreadable %s: %s" % (p, type(e).__name__), flush=True)
     N = pd.concat(N, ignore_index=True) if N else pd.DataFrame(columns=["first_seen_utc", "source"])
 
-    days = pd.bdate_range(a.frm, a.to)
-    rows, man = [], {"sec_8k_items": [], "sec_13dg": [], "sec_form25": [], "short_interest": [], "news_first_seen": []}
+    fed = {"2026-11-11", "2026-11-26", "2026-12-25"}                     # SEC (federal) holidays in the window: EDGAR closed
+    days = [d for d in pd.bdate_range(a.frm, a.to) if d.strftime("%Y-%m-%d") not in fed]
+    rows, man = [], {"sec_8k_items": [], "sec_13dg": [], "sec_form25": [], "short_interest_settlement": []}
     stamp = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%MZ")
     run = stamp + "_backfill"
     now = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -127,7 +129,7 @@ def main(argv=None):
     print(sc.to_string(index=False), flush=True)
     for _, r in sc.iterrows():
         if r.settlement_date >= "2026-10-01":
-            man["short_interest"].append(ent("short_interest", r.settlement_date, int(r.names), note="names with a row for the settlement date"))
+            man["short_interest_settlement"].append(ent("short_interest_settlement", r.settlement_date, int(r.names), note="names with a row for the settlement date"))
 
     nrows = []
     if len(N):
@@ -140,8 +142,6 @@ def main(argv=None):
             gap = max((pts[i + 1] - pts[i]).total_seconds() / 60 for i in range(len(pts) - 1))
             nrows.append({"unit": day, "stamps": len(g), "distinct_times": len(set(g)), "in_window": len(w),
                           "first": g.min().strftime("%H:%M"), "last": g.max().strftime("%H:%M"), "max_gap_min_04_20": int(gap)})
-            man["news_first_seen"].append(dict(ent("news_first_seen", day, len(g), zero_ok=False), names_expected=None,
-                                               note="max_gap_min_04_20=%d" % int(gap), max_gap_min=int(gap)))
     print("\nNews first-seen per New York day")
     print(pd.DataFrame(nrows).to_string(index=False), flush=True)
 
@@ -152,7 +152,7 @@ def main(argv=None):
                                   path_or_fileobj="".join(json.dumps(e, sort_keys=True, default=str) + "\n" for e in es).encode())
                for s, es in man.items() if es]
         api.create_commit(REPO, repo_type="dataset", operations=ops,
-                          commit_message="backfill manifests %s: SEC 8-K items, 13D/G, Form 25, short interest, news first-seen (research only)" % run)
+                          commit_message="backfill manifests %s: SEC 8-K items, 13D/G, Form 25, short interest by settlement (research only)" % run)
         print("\nwrote %d manifest files in one commit" % len(ops), flush=True)
     return 0
 

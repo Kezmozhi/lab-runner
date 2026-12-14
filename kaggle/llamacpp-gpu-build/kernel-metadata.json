@@ -1,3 +1,16 @@
-{"id": "kareemelsheikh2026/llamacpp-gpu-build", "title": "llamacpp-gpu-build", "code_file": "build.py", "language": "python",
- "kernel_type": "script", "is_private": true, "enable_gpu": true, "enable_internet": true,
- "dataset_sources": ["kareemelsheikh2026/lab-hf-token"], "competition_sources": [], "kernel_sources": []}
+{
+ "id": "kareemelsheikh2026/llamacpp-gpu-build",
+ "title": "llamacpp-gpu-build",
+ "code_file": "build.py",
+ "language": "python",
+ "kernel_type": "script",
+ "is_private": true,
+ "enable_gpu": true,
+ "enable_internet": true,
+ "dataset_sources": [
+  "kareemelsheikh2026/lab-hf-token"
+ ],
+ "competition_sources": [],
+ "kernel_sources": [],
+ "machine_shape": "NvidiaTeslaT4"
+}

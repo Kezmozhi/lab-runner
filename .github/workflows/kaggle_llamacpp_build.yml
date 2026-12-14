@@ -1,0 +1,31 @@
+name: Kaggle llama.cpp GPU build (one-off)
+# Open item 5 (14 Dec 2026): build llama.cpp on the Kaggle GPU machine itself (kernel kareemelsheikh2026/llamacpp-gpu-build), watch it and
+# print its result line. About 20-30 GPU minutes of the weekly 30 hours. Never prints a key. Research only, not trading advice.
+on:
+  workflow_dispatch: {}
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      KAGGLE_USERNAME: ${{ secrets.KAGGLE_USERNAME }}
+      KAGGLE_KEY: ${{ secrets.KAGGLE_KEY }}
+      KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: pip install --quiet --upgrade kaggle
+      - name: Push and watch
+        run: |
+          S=kareemelsheikh2026/llamacpp-gpu-build
+          kaggle kernels push -p kaggle/llamacpp-gpu-build 2>&1 | sed 's/[A-Za-z0-9_-]\{30,\}/[masked]/g' | tail -3
+          for i in $(seq 1 100); do
+            sleep 60
+            st=$(kaggle kernels status "$S" 2>&1 | tail -1); echo "$(date -u +%H:%M) $st"
+            case "$st" in *COMPLETE*|*complete*|*ERROR*|*error*|*CANCEL*|*cancel*) break;; esac
+          done
+          mkdir -p out && kaggle kernels output "$S" -p out >/dev/null 2>&1 || true
+          ls -la out
+          grep -h "LLAMACPP_BUILD_RESULT" out/*.log out/*.txt 2>/dev/null | tail -1 || true
+          cat out/build_info.json 2>/dev/null | head -30 || true

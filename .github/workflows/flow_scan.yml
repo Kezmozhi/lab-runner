@@ -1,0 +1,31 @@
+name: Tick and order-flow scan (one-off)
+# (15 Dec 2026) Inputs only: daily bars, 1-minute bars (10 sessions), trades (3 sessions) and a quote snapshot
+# for the 158 names in analysis/cands_1215.txt, from Alpaca SIP with the back-fill key. Aggregates only.
+# Writes analysis/flow_1215/*.csv to the lab repo's branch analysis-3m-1214 (not a permanent branch). Prints counts only. Manual only.
+on:
+  workflow_dispatch: {}
+permissions:
+  contents: read
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: python3 -m pip install -q pandas numpy
+      - name: Scan
+        env:
+          ALPACA_KEY_ID: ${{ secrets.ALPACA_BACKFILL_KEY_ID }}
+          ALPACA_SECRET: ${{ secrets.ALPACA_BACKFILL_SECRET }}
+        run: python3 scripts/flow_scan.py analysis/cands_1215.txt flow_1215
+      - name: Push to the lab's analysis branch
+        env:
+          TOK: ${{ secrets.LAB_REPO_TOKEN }}
+        run: |
+          git clone -q --depth 1 --filter=blob:none --sparse -b analysis-3m-1214 "https://x-access-token:${TOK}@github.com/Kemo-Stock/microcap-signal-lab-data" out
+          cd out && mkdir -p analysis/flow_1215 && cp ../flow_1215/*.csv analysis/flow_1215/
+          git -c user.name=lab-runner -c user.email=noreply@github.com add --sparse analysis && git -c user.name=lab-runner -c user.email=noreply@github.com commit -qm "Tick and order-flow scan aggregates (inputs only; research only, not trading advice)"
+          git push -q origin analysis-3m-1214 && echo pushed && git show --stat HEAD | tail -2

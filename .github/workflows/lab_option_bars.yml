@@ -1,6 +1,6 @@
 name: Lab option daily bars (runner)
 # (14 Dec 2026, open item 4, Zero-Gap) Option daily bars had no scheduled writer (source registry: "no schedule yet"), so every session since
-# 17 Nov showed "not evaluated". This job pulls the last closed session's daily bars of every contract in the newest contracts snapshot
+# 17 Nov showed "not evaluated". This job pulls the session before the last closed one (the free plan refuses the newest), every contract in the newest contracts snapshot
 # (the lab's code/collect/alpaca/pull_options.py --bars, branch live) into full_real/alpaca/options_bars/<day>_<day>/u<NNN>.parquet
 # (40 underlyings a unit; a rerun continues where it stopped). The second Alpaca account's key (the back-fill key), so the main key's
 # live jobs are untouched. Tuesday to Saturday, after the night intake has written the day's contracts snapshot. Public runner: free
@@ -44,12 +44,23 @@ jobs:
           cache-dependency-path: live-code/code/live/requirements-ci-hf.txt
       - run: pip install -r live-code/code/live/requirements-ci-hf.txt
       - name: Option daily bars of one session
+        # the free plan refuses option bars of the newest session (code/collect/alpaca/pull_options.py end_cap), so the job pulls the session
+        # BEFORE the last closed one: --bars-from <that session> --bars-to <the next session>, folder options_bars/<session>_<next session>/
         env:
           DAY: ${{ inputs.day }}
         run: |
-          if [ -n "$DAY" ]; then D="$DAY"; else
-            D=$(python3 -I -c "import sys; sys.path.insert(0, 'live-code/code/collect/alpaca'); import alp_common as AC; print(AC.last_closed_session(AC.Client(AC.Limiter(60, 80))) or '')")
-          fi
-          if [ -z "$D" ]; then echo "no closed session found: nothing pulled"; exit 1; fi
-          echo "session $D"
-          python live-code/code/collect/alpaca/pull_options.py --live /tmp/live --bars --bars-from "$D" --bars-to "$D" --max-min 45 --rate-busy 60 --rate-idle 150
+          read D0 D1 < <(python3 -I - <<'PY'
+          import os, sys
+          sys.path.insert(0, "live-code/code/collect/alpaca")
+          import alp_common as AC
+          cl = AC.Client(AC.Limiter(60, 80))
+          last = AC.last_closed_session(cl)
+          ss = [s["date"] for s in AC.sessions(cl) if s["date"] <= last]
+          day = os.environ.get("DAY") or (ss[-2] if len(ss) > 1 else "")
+          nxt = [d for d in ss if d > day]
+          print(day, nxt[0] if nxt else "")
+          PY
+          )
+          if [ -z "$D0" ] || [ -z "$D1" ]; then echo "session $D0 has no closed next session yet: nothing pulled"; exit 1; fi
+          echo "session $D0 (folder ${D0}_${D1})"
+          python live-code/code/collect/alpaca/pull_options.py --live /tmp/live --bars --bars-from "$D0" --bars-to "$D1" --max-min 45 --rate-busy 60 --rate-idle 150

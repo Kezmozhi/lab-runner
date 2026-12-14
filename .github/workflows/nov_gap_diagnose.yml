@@ -1,0 +1,43 @@
+name: November gaps diagnosis (one-off)
+# Open item 3 (14 Dec 2026): why 23 universe stocks were missing from the night file on the night before their November spike.
+# Bars, the price rules and size only; no scores, ranks or list results. Research only, not trading advice.
+on:
+  workflow_dispatch: {}
+permissions:
+  contents: read
+jobs:
+  diagnose:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: Kemo-Stock/microcap-signal-lab-data
+          ref: live
+          token: ${{ secrets.LAB_REPO_TOKEN }}
+          path: lab
+          sparse-checkout: |
+            code/live
+            code/lab
+      - uses: actions/checkout@v4
+        with:
+          repository: Kemo-Stock/microcap-signal-lab-data
+          ref: checkpoint1
+          token: ${{ secrets.LAB_REPO_TOKEN }}
+          path: cp1
+          sparse-checkout: data/live/slow_store
+      - run: mkdir -p lab/data/live/slow_store && cp cp1/data/live/slow_store/split_evidence.parquet lab/data/live/slow_store/
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: pip install -q pandas pyarrow requests numpy
+      - name: Diagnose
+        env:
+          AK: ${{ secrets.ALPACA_BACKFILL_KEY_ID }}
+          AS: ${{ secrets.ALPACA_BACKFILL_SECRET }}
+        run: python scripts/nov_gap_diagnose.py lab scripts/nov_gap_rows.csv out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nov-gap-diagnosis
+          path: out

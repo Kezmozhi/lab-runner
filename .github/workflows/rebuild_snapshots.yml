@@ -20,7 +20,7 @@ concurrency:
 jobs:
   rebuild:
     runs-on: ubuntu-latest
-    timeout-minutes: 240
+    timeout-minutes: 260
     env:
       HF_TOKEN: ${{ secrets.HF_TOKEN }}
       ALPACA_KEY_ID: ${{ secrets.ALPACA_BACKFILL_KEY_ID }}

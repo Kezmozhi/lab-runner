@@ -297,7 +297,7 @@ def do_assets(AC, cl, arch, batch, dry):
                     break
         R = as_rebuild_day(day, P, N, p, n, bar_syms)
         batch.add("%s/%s.parquet" % (OUT_AS, day), pq(R))
-        out[day] = {"rows": len(R), "prev": p, "next": n, "with_bar": len(bar_syms), "bracket": R.bracket.value_counts().to_dict(),
+        out[day] = {"rows": len(R), "prev": p, "next": n, "with_bar": len(bar_syms), "bar_set_sha": __import__("hashlib").sha1(",".join(sorted(bar_syms)).encode()).hexdigest()[:12], "bracket": R.bracket.value_counts().to_dict(),
                     "rows_with_uncertain_fields": int((R.uncertain_fields != "").sum()), "status_null": int(R.status.isna().sum()),
                     "active": int((R.status == "active").sum())}
         log("assets %s: %s" % (day, out[day]))
@@ -317,7 +317,7 @@ def ibd_rows(sym, j, days):
     return out
 
 
-def do_borrow(AC, cl, arch, batch, dry, gap=1.2, max_min=150):
+def do_borrow(AC, cl, arch, batch, dry, gap=1.5, max_min=200):
     import requests
     syms = set()
     for m in ("2026-11", "2026-12"):
@@ -327,45 +327,53 @@ def do_borrow(AC, cl, arch, batch, dry, gap=1.2, max_min=150):
     log("borrow: %d lab stocks, %d sessions %s..%s" % (len(syms), len(days), BR_FROM, BR_TO))
     ses = requests.Session()
     ses.headers.update({"User-Agent": "research-client/1.0", "Accept": "application/json"})
-    rows, missing, failed, consec = [], [], [], 0
+    # (14 Dec, run 49313572942) the site stopped answering the runner after about 100 quick requests: adaptive spacing, back-off and retry
+    # of the same stock, and a stop only after 10 stocks in a row fail through the whole back-off
+    rows, missing, failed, codes, consec = [], [], [], {}, 0
     t0, read_n = time.time(), len(syms)
     for k, s in enumerate(syms):
         if time.time() - t0 > max_min * 60:
             log("borrow: time limit, %d of %d stocks read" % (k, len(syms)))
             read_n = k
             break
-        time.sleep(gap)
-        try:
-            r = ses.get("https://www.iborrowdesk.com/api/ticker/" + s.replace(".", " "), timeout=40)
-        except Exception as e:
-            failed.append(s)
-            consec += 1
-            if consec >= 25:
-                log("borrow: 25 failures in a row (%s), stopping" % type(e).__name__)
+        ok = False
+        for att in range(5):
+            time.sleep(gap)
+            try:
+                r = ses.get("https://www.iborrowdesk.com/api/ticker/" + s.replace(".", " "), timeout=40)
+                code = r.status_code
+            except Exception as e:
+                r, code = None, type(e).__name__
+            codes[str(code)] = codes.get(str(code), 0) + 1
+            if code == 200:
+                try:
+                    rows += ibd_rows(s, r.json(), days)
+                    ok = True
+                except ValueError:
+                    pass
+                gap = max(1.5, gap * 0.95)
                 break
-            continue
-        if r.status_code == 404:
-            missing.append(s)
+            if code == 404:
+                missing.append(s)
+                ok = True
+                break
+            gap = min(20.0, gap * 2)
+            wait = 60 * (att + 1)
+            log("  borrow: %s answered %s, waiting %d s, spacing now %.1f s" % (s, code, wait, gap))
+            time.sleep(wait)
+        if ok:
             consec = 0
-            continue
-        if r.status_code == 429:
-            time.sleep(60)
-        if r.status_code != 200:
+        else:
             failed.append(s)
             consec += 1
-            if consec >= 25:
-                log("borrow: 25 failures in a row (HTTP %d), stopping" % r.status_code)
+            if consec >= 10:
+                log("borrow: 10 stocks in a row failed through the back-off, stopping at %d of %d" % (k + 1, len(syms)))
+                read_n = k + 1
                 break
-            continue
-        consec = 0
-        try:
-            rows += ibd_rows(s, r.json(), days)
-        except ValueError:
-            failed.append(s)
         if k % 250 == 0:
-            log("  borrow: %d of %d stocks, %d rows, %d unknown, %d failed" % (k + 1, len(syms), len(rows), len(missing), len(failed)))
+            log("  borrow: %d of %d stocks, %d rows, %d unknown, %d failed, codes %s" % (k + 1, len(syms), len(rows), len(missing), len(failed), codes))
     B = pd.DataFrame(rows)
-    out = {"stocks": len(syms), "stocks_read": read_n, "rows": len(B), "unknown_to_iborrowdesk": len(missing), "failed": len(failed), "days": {}}
+    out = {"stocks": len(syms), "stocks_read": read_n, "http_codes": codes, "rows": len(B), "unknown_to_iborrowdesk": len(missing), "failed": len(failed), "days": {}}
     if len(B):
         for c in B.columns[2:]:
             B[c] = pd.to_numeric(B[c], errors="coerce")

@@ -19,10 +19,23 @@ def token():
     raise SystemExit("no token file")
 TOK = token(); API = HfApi(token=TOK); FILES = API.list_repo_files(REPO, repo_type=RT)
 get = lambda p: hf_hub_download(REPO, p, repo_type=RT, token=TOK)
-def put(local, path):
-    for k in range(4):
-        try: API.upload_file(path_or_fileobj=local, path_in_repo=path, repo_id=REPO, repo_type=RT, commit_message="embeddings (research only, not trading advice)"); return
-        except Exception as e: print("retry", type(e).__name__); time.sleep(20 * (k + 1))
+PENDING, LAST = {}, [0.0]
+def flush(force=False):
+    """Batched commits (the archive answers 429 past about 100 commits an hour, shared by all lab jobs): one commit with every pending
+    file, at most one every 10 minutes, long back-off on 429."""
+    from huggingface_hub import CommitOperationAdd
+    if not PENDING or (not force and time.time() - LAST[0] < 600): return
+    ops = [CommitOperationAdd(path_in_repo=k, path_or_fileobj=v) for k, v in sorted(PENDING.items())]
+    for k in range(6):
+        try:
+            API.create_commit(REPO, operations=ops, repo_type=RT, commit_message="embeddings: %d files (research only, not trading advice)" % len(ops))
+            PENDING.clear(); LAST[0] = time.time(); return
+        except Exception as e:
+            code = getattr(getattr(e, "response", None), "status_code", None); w = 600 if code == 429 else 60 * (k + 1)
+            print("commit retry", type(e).__name__, code, w, flush=True); time.sleep(w)
+    raise RuntimeError("commit failed")
+def put(local, path, force=False):
+    PENDING[path] = open(local, "rb").read(); flush(force)
 
 from sentence_transformers import SentenceTransformer
 try:
@@ -76,6 +89,7 @@ for src, fn in (("news", rows_news), ("filings", rows_filings), ("reddit", rows_
         print(src, mo, len(g), flush=True)
 
 # derived outputs, from all vectors on the archive
+flush(force=True)
 files = [f for f in API.list_repo_files(REPO, repo_type=RT) if f.startswith(OUT + "vectors/")]
 allv = pd.concat([pd.read_parquet(get(f)) for f in files], ignore_index=True)
 news = allv[allv["source"] == "news"].sort_values("item_date").reset_index(drop=True)
@@ -106,6 +120,6 @@ if len(cent) > 1:
         for j in np.argsort(-S[i])[:10]:
             la.append({"ticker": tk, "lookalike": cent.index[j], "cosine": round(float(S[i, j]), 4)})
 pd.DataFrame(la).assign(model=MODEL, window_days=180, note="display/research only").to_parquet("/tmp/la.parquet", index=False)
-put("/tmp/la.parquet", OUT + "lookalike_stocks.parquet")
+put("/tmp/la.parquet", OUT + "lookalike_stocks.parquet", force=True)
 print("EMBED_RESULT " + json.dumps({"finished": finished, "units": n_units, "model": MODEL, "near_dup_rows": int(len(grp)), "lookalike_rows": len(la),
                                     "minutes": round((time.time() - T0) / 60, 1)}))

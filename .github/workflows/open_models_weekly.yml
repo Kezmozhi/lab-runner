@@ -1,7 +1,7 @@
 name: Open-model weekly CPU jobs (embeddings, Chronos-3)
 # 14 Dec 2026 open-model plan, steps 3-4: Sunday pushes of the Kaggle CPU kernels model-embed (EmbeddingGemma-2 vectors, near-duplicate news
 # groups, look-alike stocks) and model-chronos (Chronos-3 zero-shot volume/volatility research table). Same guard as the other open-model
-# kernels (XT2 / amendment kernels first). Display/research only: nothing changes a list, ranking or alert. Research only, not trading advice.
+# kernels. Display/research only: nothing changes a list, ranking or alert. Research only, not trading advice.
 on:
   schedule:
     - cron: "13 14 * * 0"   # model-embed

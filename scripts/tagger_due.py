@@ -9,7 +9,9 @@ res = [f for f in files if f.startswith("studies/model_bakeoff_2026-12-14/result
 ok = "studies/model_bakeoff_2026-12-14/winner.json" in files
 for f in res:
     r = json.load(open(hf_hub_download(REPO, f, repo_type=RT, token=tok)))
-    ok = ok or min(r["all"][k]["strict_acc"] for k in ("dilution_words", "going_concern_words", "reverse_split_words")) >= 0.85
+    if "/api-" in f or not r.get("new200") or str(r.get("status", "")).startswith("too_slow"):
+        continue
+    ok = ok or min(r["new200"][k]["strict_acc"] for k in ("dilution_words", "going_concern_words", "reverse_split_words")) >= 0.85
 y, w, _ = dt.date.today().isocalendar()
 p = f"studies/model_tags_v1/_budget/{y}-W{w:02d}.json"
 used = json.load(open(hf_hub_download(REPO, p, repo_type=RT, token=tok)))["hours"] if p in files else 0.0

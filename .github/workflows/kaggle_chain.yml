@@ -59,7 +59,7 @@ jobs:
           kaggle kernels push -p "${RUNNER_TEMP}/lab-refill" 2>&1 | sed 's/[A-Za-z0-9_-]\{30,\}/[masked]/g' | tail -3
       # (14 Dec 2026, open-model plan step 2) the open-model bulk tagger joins this chain instead of racing it: at each tick it is pushed when the
       # bake-off has a winner, its weekly GPU budget (TAGGER_WEEK_HOURS in the kernel, 10 of about 30 h) is not used up (the kernel checks and
-      # exits at once otherwise), no XT2/amendment kernel is running or queued and no other open-model GPU kernel runs. Never fails the job.
+      # exits at once otherwise) and no other open-model GPU kernel runs (lab XT2/amendment kernels are CPU). Never fails the job.
       - name: Open-model tagger (push when free)
         continue-on-error: true
         run: |

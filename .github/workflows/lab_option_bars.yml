@@ -11,7 +11,7 @@ on:
   workflow_dispatch:
     inputs:
       day:
-        description: "session YYYY-MM-DD (empty = the last closed session)"
+        description: "sessions YYYY-MM-DD, comma-separated (empty = the session before the last closed one)"
         required: false
         default: ""
 permissions:
@@ -22,7 +22,7 @@ concurrency:
 jobs:
   bars:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 300     # a back-fill dispatch of many sessions; a scheduled run takes about 6 minutes
     env:
       HF_TOKEN: ${{ secrets.HF_TOKEN }}
       ALPACA_KEY_ID: ${{ secrets.ALPACA_BACKFILL_KEY_ID }}
@@ -49,18 +49,23 @@ jobs:
         env:
           DAY: ${{ inputs.day }}
         run: |
-          read D0 D1 < <(python3 -I - <<'PY'
+          python3 -I - > /tmp/pairs.txt <<'PY'
           import os, sys
           sys.path.insert(0, "live-code/code/collect/alpaca")
           import alp_common as AC
           cl = AC.Client(AC.Limiter(60, 80))
           last = AC.last_closed_session(cl)
           ss = [s["date"] for s in AC.sessions(cl) if s["date"] <= last]
-          day = os.environ.get("DAY") or (ss[-2] if len(ss) > 1 else "")
-          nxt = [d for d in ss if d > day]
-          print(day, nxt[0] if nxt else "")
+          days = [d.strip() for d in (os.environ.get("DAY") or "").split(",") if d.strip()] or ss[-2:-1]
+          for day in days:
+              nxt = [d for d in ss if d > day]
+              if day in ss and nxt:
+                  print(day, nxt[0])
+              else:
+                  print("skipped %s: not a session, or its next session has not closed" % day, file=sys.stderr)
           PY
-          )
-          if [ -z "$D0" ] || [ -z "$D1" ]; then echo "session $D0 has no closed next session yet: nothing pulled"; exit 1; fi
-          echo "session $D0 (folder ${D0}_${D1})"
-          python live-code/code/collect/alpaca/pull_options.py --live /tmp/live --bars --bars-from "$D0" --bars-to "$D1" --max-min 45 --rate-busy 60 --rate-idle 150
+          [ -s /tmp/pairs.txt ] || { echo "nothing to pull"; exit 1; }
+          while read D0 D1; do
+            echo "session $D0 (folder ${D0}_${D1})"
+            python live-code/code/collect/alpaca/pull_options.py --live /tmp/live --bars --bars-from "$D0" --bars-to "$D1" --max-min 45 --rate-busy 60 --rate-idle 150
+          done < /tmp/pairs.txt

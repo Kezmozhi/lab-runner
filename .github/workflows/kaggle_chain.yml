@@ -60,6 +60,21 @@ jobs:
       # (14 Dec 2026, open-model plan step 2) the open-model bulk tagger joins this chain instead of racing it: at each tick it is pushed when the
       # bake-off has a winner, its weekly GPU budget (TAGGER_WEEK_HOURS in the kernel, 10 of about 30 h) is not used up (the kernel checks and
       # exits at once otherwise) and no other open-model GPU kernel runs (lab XT2/amendment kernels are CPU). Never fails the job.
+      # (14 Dec 2026, open-model plan step 1) the bake-off starts itself once the llama.cpp CUDA build is on the archive (tools/llamacpp/) and
+      # no bake-off summary exists yet; the kernel always leaves summary.json, so this pushes it at most until one session has finished.
+      - name: Open-model bake-off (push once the llama.cpp build is there)
+        continue-on-error: true
+        run: |
+          python3 -c "
+          import os, sys
+          from huggingface_hub import HfApi
+          f = set(HfApi(token=os.environ['HF_TOKEN']).list_repo_files('Kemo2026/microcap-research-archive', repo_type='dataset'))
+          build = any(x.startswith('tools/llamacpp/') and x.endswith('.tar.gz') for x in f)
+          done = 'studies/model_bakeoff_2026-12-14/summary.json' in f
+          print('llama.cpp build on archive:', build, '| bake-off summary exists:', done)
+          sys.exit(0 if build and not done else 1)
+          " || exit 0
+          bash scripts/model_kernel_guard.sh model-bakeoff push || true
       - name: Open-model tagger (push when free)
         continue-on-error: true
         run: |

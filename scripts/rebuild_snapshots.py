@@ -318,6 +318,7 @@ def ibd_rows(sym, j, days):
 
 
 def do_borrow(AC, cl, arch, batch, dry, gap=1.5, max_min=200):
+    raise SystemExit("borrow part removed 14 Dec 2026: iBorrowDesk's /api/ endpoints are its web app's internal interface; programmatic use is its paid keyed API")
     import requests
     syms = set()
     for m in ("2026-11", "2026-12"):
@@ -392,7 +393,7 @@ def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("lab")
     ap.add_argument("out")
-    ap.add_argument("--parts", default="options,assets,borrow")
+    ap.add_argument("--parts", default="options,assets")
     ap.add_argument("--dry", action="store_true")
     a = ap.parse_args(argv)
     sys.path.insert(0, os.path.join(a.lab, "code", "collect", "alpaca"))

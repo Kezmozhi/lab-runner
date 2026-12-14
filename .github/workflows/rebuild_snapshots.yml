@@ -9,9 +9,9 @@ on:
   workflow_dispatch:
     inputs:
       parts:
-        description: "comma-separated: options,assets,borrow"
+        description: "comma-separated: options,assets (borrow removed 14 Dec: iBorrowDesk's programmatic use is a paid API)"
         required: false
-        default: "options,assets,borrow"
+        default: "options,assets"
 permissions:
   contents: read
 concurrency:
@@ -45,7 +45,7 @@ jobs:
       - name: Rebuild
         env:
           PARTS: ${{ inputs.parts }}
-        run: python3 -I scripts/rebuild_snapshots.py live-code out --parts "${PARTS:-options,assets,borrow}"
+        run: python3 -I scripts/rebuild_snapshots.py live-code out --parts "${PARTS:-options,assets}"
       - if: always()
         uses: actions/upload-artifact@v4
         with:

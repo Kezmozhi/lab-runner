@@ -1,0 +1,30 @@
+name: Remove borrow_rebuilt (one-off)
+# (14 Dec 2026) Deletes full_real/borrow_rebuilt/ from the archive in ONE commit. Those files were read from iBorrowDesk's internal
+# web endpoint; its programmatic use is a paid API, so the lab does not keep them. Manual only. Never prints a token.
+on:
+  workflow_dispatch: {}
+permissions:
+  contents: read
+jobs:
+  remove:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      HF_TOKEN: ${{ secrets.HF_TOKEN }}
+    steps:
+      - run: pip install -q huggingface_hub
+      - name: Delete the folder in one commit
+        run: |
+          python3 -I - <<'PY'
+          import os
+          from huggingface_hub import HfApi, CommitOperationDelete
+          api = HfApi(token=os.environ["HF_TOKEN"]); repo = "Kemo2026/microcap-research-archive"
+          files = [f for f in api.list_repo_files(repo, repo_type="dataset") if f.startswith("full_real/borrow_rebuilt/")]
+          print("files to delete:", len(files))
+          if files:
+              api.create_commit(repo, repo_type="dataset", operations=[CommitOperationDelete(path_in_repo=f) for f in files],
+                  commit_message="Remove borrow_rebuilt: read from iBorrowDesk's internal web endpoint; programmatic use is a paid API (research only, not trading advice)")
+          left = [f for f in api.list_repo_files(repo, repo_type="dataset") if f.startswith("full_real/borrow_rebuilt/")]
+          print("left after delete:", len(left))
+          assert not left
+          PY

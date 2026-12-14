@@ -15,6 +15,10 @@ on:
         description: "source:unit,... to refill now (e.g. minute1:2026-12-03). Empty = the archive queue"
         required: false
         default: ""
+      max_min:
+        description: "minutes the refill may run (default 60; a long back-fill: up to 320)"
+        required: false
+        default: "60"
       topup:
         description: "run the 5-minute top-up writer first (on/off)"
         required: false
@@ -27,7 +31,7 @@ concurrency:
 jobs:
   refill:
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 350     # (14 Dec) a dispatched long back-fill (max_min up to 320); a scheduled run still stops at 60 minutes
     env:
       HF_TOKEN: ${{ secrets.HF_TOKEN }}
       ALPACA_KEY_ID: ${{ secrets.ALPACA_KEY_ID }}
@@ -75,12 +79,13 @@ jobs:
         timeout-minutes: 45
         run: python3 -u -I lab/code/collect/fill/intraday5m_topup.py --live lab/data/live --max-min 40 2>&1 | tail -40
       - name: Refill (units input or the archive queue)
-        timeout-minutes: 70
+        timeout-minutes: 335
         env:
           UNITS: ${{ inputs.units }}
+          MAX_MIN: ${{ inputs.max_min }}
           RUNNER_SCRIPTS: ${{ github.workspace }}/runner-code/scripts
         run: |
-          python3 -u -I live-code/code/collect/fill/refill.py --live lab/data/live --registry lab/data/ops/source_registry.json --max-min 60 \
+          python3 -u -I live-code/code/collect/fill/refill.py --live lab/data/live --registry lab/data/ops/source_registry.json --max-min "${MAX_MIN:-60}" \
             ${UNITS:+--units "$UNITS"}
       # (9 Dec 2026, Zero-Gap closing table) data/live/halts/halts.csv, the hard-events gate's fallback, stopped on 11 Nov: its refresh script
       # (halts_refresh.py, 1 Dec) was never wired in. Each run merges the newest feed snapshot (data/live/judge_inputs/halts.json) into it and

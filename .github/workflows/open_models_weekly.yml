@@ -1,0 +1,32 @@
+name: Open-model weekly CPU jobs (embeddings, Chronos-3)
+# 14 Dec 2026 open-model plan, steps 3-4: Sunday pushes of the Kaggle CPU kernels model-embed (EmbeddingGemma-2 vectors, near-duplicate news
+# groups, look-alike stocks) and model-chronos (Chronos-3 zero-shot volume/volatility research table). Same guard as the other open-model
+# kernels (XT2 / amendment kernels first). Display/research only: nothing changes a list, ranking or alert. Research only, not trading advice.
+on:
+  schedule:
+    - cron: "13 14 * * 0"   # model-embed
+    - cron: "43 17 * * 0"   # model-chronos
+  workflow_dispatch:
+    inputs:
+      kernel: { description: "model-embed or model-chronos", required: true, default: model-embed }
+permissions:
+  contents: read
+concurrency:
+  group: kaggle-models
+  cancel-in-progress: false
+jobs:
+  push:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      KAGGLE_USERNAME: ${{ secrets.KAGGLE_USERNAME }}
+      KAGGLE_KEY: ${{ secrets.KAGGLE_KEY }}
+      KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: pip install --quiet --upgrade kaggle
+      - name: Push when free
+        run: |
+          K="${{ inputs.kernel }}"
+          if [ -z "$K" ]; then case "${{ github.event.schedule }}" in "13 14 * * 0") K=model-embed;; *) K=model-chronos;; esac; fi
+          bash scripts/model_kernel_guard.sh "$K" push

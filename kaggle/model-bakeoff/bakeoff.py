@@ -376,4 +376,10 @@ def main():
     print("BAKEOFF_RESULT " + json.dumps({"finished": finished, "status": status, "summary": summary, "commits": CM.n}), flush=True)
 
 
-main()
+
+try:
+    main()
+except Exception as e:      # any early failure still leaves summary.json, so the chain does not push the bake-off again by itself
+    msg = type(e).__name__ + " " + str(e)[-800:]
+    print("BAKEOFF_RESULT " + json.dumps({"finished": False, "error": msg}), flush=True)
+    CM.add("summary.json", {"error": msg, "minutes": round((time.time() - T0) / 60, 1)}, force=True)

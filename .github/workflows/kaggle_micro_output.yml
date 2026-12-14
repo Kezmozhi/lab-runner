@@ -1,0 +1,27 @@
+name: Kaggle micro-history output (read only)
+# (14 Dec 2026) Dispatch only: prints the lab-micro-history kernel's status and the result/phase/error lines of its last output, so the
+# micro_hist chain can be checked without the Kaggle site. Prints no secret (long token-like strings are masked). Research only.
+on:
+  workflow_dispatch: {}
+permissions:
+  contents: read
+jobs:
+  output:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      KAGGLE_USERNAME: ${{ secrets.KAGGLE_USERNAME }}
+      KAGGLE_KEY: ${{ secrets.KAGGLE_KEY }}
+      KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
+      SLUG: kareemelsheikh2026/lab-micro-history
+    steps:
+      - name: Install the Kaggle command
+        run: pip install --quiet --break-system-packages --upgrade kaggle || pip install --quiet --upgrade kaggle
+      - name: Status and result lines
+        run: |
+          mask() { sed 's/[A-Za-z0-9_-]\{30,\}/[masked]/g'; }
+          kaggle kernels status "$SLUG" 2>&1 | tail -1 | mask
+          mkdir -p out
+          kaggle kernels output "$SLUG" -p out 2>&1 | tail -2 | mask || true
+          ls -la out | mask
+          cat out/*.log out/*.txt 2>/dev/null | grep -aoE 'KAGGLE_MICRO_RESULT.*|MICROHIST_RESULT.*|micro history[^"]{0,240}|Traceback.*|[A-Za-z]*Error[^"]{0,200}' | mask | tail -60 || true

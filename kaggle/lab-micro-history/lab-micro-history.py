@@ -83,9 +83,18 @@ import micro_history as MH
 
 left = lambda: MAX_MIN - (time.time() - T0) / 60
 res = {"ok": True, "phases": [], "window": [DEV_NEWEST, DEV_BACK]}
+# (14 Dec 2026, data gap micro_hist 7-11 Dec) every phase below had a fixed newest day (the last one 2026-11-27), and once the seen-period
+# gap was closed (10 Dec) each start found nothing to do and ended COMPLETE in minutes, so no session after 4 Dec was written (the Colab
+# worker that wrote 30 Nov to 4 Dec stopped). Now each start first takes the recent sessions, newest first, from RECENT_DAYS calendar days
+# back to the last closed session (micro_history's default newest), so every new session is written within a chain tick or two.
+RECENT_DAYS = 45
+recent_back = time.strftime("%Y-%m-%d", time.gmtime(time.time() - RECENT_DAYS * 86400))
 try:
-    MH.main(["--live", LIVE, "--newest", DEV_NEWEST, "--back", DEV_BACK, "--max-min", str(max(1, left())), "--worker", "kaggle"])
-    res["phases"].append("development window %s back to %s" % (DEV_NEWEST, DEV_BACK))
+    MH.main(["--live", LIVE, "--back", recent_back, "--max-min", str(max(1, left())), "--worker", "kaggle"])
+    res["phases"].append("recent sessions, newest first (from %s to the last closed session)" % recent_back)
+    if left() > 30:
+        MH.main(["--live", LIVE, "--newest", DEV_NEWEST, "--back", DEV_BACK, "--max-min", str(max(1, left())), "--worker", "kaggle"])
+        res["phases"].append("development window %s back to %s" % (DEV_NEWEST, DEV_BACK))
     # (7 Dec 2026, the user: "if kaggle done, make it complete colab tasks") the dev-B window is finished, so this worker now takes the
     # seen-period gap from the OLD end (Colab works the same gap from 8 Oct 2025 downwards; the claims keep them apart), then the 2026 gaps
     # (30 Jan 2026). Stored sessions are skipped; nothing outside full_real/micro_hist/ is written.

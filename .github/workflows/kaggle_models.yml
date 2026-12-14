@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       kernel: { description: "folder under kaggle/ (model-bakeoff, model-tagger, model-embed, model-chronos)", required: true }
-      action: { description: "push or status", required: true, default: status }
+      action: { description: "push, status or output (result line and error lines only)", required: true, default: status }
 permissions:
   contents: read
 concurrency:
@@ -28,3 +28,20 @@ jobs:
       - run: pip install --quiet --upgrade kaggle
       - name: Status of every recent kernel, then push when free (at most one open-model GPU kernel at a time)
         run: bash scripts/model_kernel_guard.sh "$K" "$ACT"
+      - name: Result line (output action)
+        if: inputs.action == 'output'
+        run: |
+          mkdir -p out && kaggle kernels output "kareemelsheikh2026/$K" -p out >/dev/null 2>&1 || true
+          ls out | head
+          # only the tagged result line and error lines; model output and item text stay out of this public log
+          cat out/*.log 2>/dev/null | python3 -c "
+          import sys, json
+          for line in sys.stdin:
+              try: d = json.loads(line) if line.lstrip().startswith(('{', '[')) else None
+              except Exception: d = None
+              items = d if isinstance(d, list) else [d] if d else [{'data': line}]
+              for x in items:
+                  t = str(x.get('data', '')) if isinstance(x, dict) else ''
+                  if any(k in t for k in ('_RESULT', 'Error', 'error ', 'Traceback', 'too_slow', 'stopped', 'columns ->', 'skip ')):
+                      print(t.rstrip()[:600])
+          " | tail -40

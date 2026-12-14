@@ -12,10 +12,13 @@ jobs:
     env:
       HF_TOKEN: ${{ secrets.HF_TOKEN }}
     steps:
-      - run: pip install -q huggingface_hub
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: python3 -m pip install -q huggingface_hub
       - name: Delete the folder in one commit
         run: |
-          python3 -I - <<'PY'
+          python3 - <<'PY'
           import os
           from huggingface_hub import HfApi, CommitOperationDelete
           api = HfApi(token=os.environ["HF_TOKEN"]); repo = "Kemo2026/microcap-research-archive"

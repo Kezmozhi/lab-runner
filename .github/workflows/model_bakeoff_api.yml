@@ -1,0 +1,22 @@
+name: Model bake-off - large model via free API (one-off)
+# Coordinator addition (14 Dec 2026): when no Kaggle bake-off model reaches 85% on catalyst_type, the same 200 new headlines once through one
+# large model on a free tier (Groq gpt-oss-120b, else an OpenRouter :free model with data collection denied). Public press-release text only;
+# no paid call; model output goes to the private archive, never to this log. Without keys: "waiting for keys". Research only, not trading advice.
+on:
+  workflow_dispatch:
+    inputs:
+      force: { description: "run even if a Kaggle model reached 85% on catalyst type (yes/no)", required: false, default: "no" }
+permissions:
+  contents: read
+jobs:
+  api:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      HF_TOKEN: ${{ secrets.HF_TOKEN }}
+      GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+      OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: pip install --quiet huggingface_hub
+      - run: python3 scripts/bakeoff_api_row.py $([ "${{ inputs.force }}" = "yes" ] && echo --force)

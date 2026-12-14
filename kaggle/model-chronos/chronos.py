@@ -66,6 +66,10 @@ for target in ("lv", "vol"):
 res = pd.concat(out, ignore_index=True).assign(context_end=str(end.date()), model=MODEL, model_cutoff=CUTOFF, in_sample=str(end.date()) <= CUTOFF,
                                                note="research table only; not a model input until a registered test")
 res.to_parquet("/tmp/c.parquet", index=False)
-API.upload_file(path_or_fileobj="/tmp/c.parquet", path_in_repo=p_out, repo_id=REPO, repo_type=RT, commit_message="Chronos-3 research forecasts (research only, not trading advice)")
+for k in range(6):   # one commit per weekly run; long back-off on 429 (archive commit limit shared by all lab jobs)
+    try:
+        API.upload_file(path_or_fileobj="/tmp/c.parquet", path_in_repo=p_out, repo_id=REPO, repo_type=RT, commit_message="Chronos-3 research forecasts (research only, not trading advice)"); break
+    except Exception as e:
+        code = getattr(getattr(e, "response", None), "status_code", None); print("retry", type(e).__name__, code, flush=True); time.sleep(600 if code == 429 else 60)
 print("CHRONOS_RESULT " + json.dumps({"finished": True, "symbols": int(res["symbol"].nunique()), "context_end": str(end.date()), "rows": len(res),
                                       "minutes": round((time.time() - T0) / 60, 1)}))

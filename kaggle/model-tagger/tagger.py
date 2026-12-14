@@ -85,17 +85,38 @@ def get(path):
     return hf_hub_download(REPO, path, repo_type=RT, token=TOK)
 
 
-def put(local, path, msg="model tags (research only, not trading advice)"):
-    for k in range(4):
-        try:
-            API.upload_file(path_or_fileobj=local, path_in_repo=path, repo_id=REPO, repo_type=RT, commit_message=msg); return
-        except Exception as e:
-            log("upload retry", type(e).__name__); time.sleep(20 * (k + 1))
-    raise RuntimeError("upload failed " + path)
+class Committer:
+    """The archive answers 429 past about 100 commits an hour, shared by every lab job: files go out in batched commits (one
+    create_commit with several files), at most one every 10 minutes, long back-off on 429."""
+    def __init__(self, min_gap=600):
+        self.pending, self.last, self.min_gap, self.n = {}, 0.0, min_gap, 0
+
+    def add(self, path, data, force=False):
+        self.pending[path] = data if isinstance(data, bytes) else json.dumps(data, indent=1, sort_keys=True).encode()
+        self.flush(force)
+
+    def flush(self, force=False):
+        from huggingface_hub import CommitOperationAdd
+        if not self.pending or (not force and time.time() - self.last < self.min_gap):
+            return
+        ops = [CommitOperationAdd(path_in_repo=k, path_or_fileobj=v) for k, v in sorted(self.pending.items())]
+        for k in range(6):
+            try:
+                API.create_commit(REPO, operations=ops, repo_type=RT, commit_message="model tags: %d files (research only, not trading advice)" % len(ops))
+                self.pending, self.last, self.n = {}, time.time(), self.n + 1
+                return
+            except Exception as e:
+                code = getattr(getattr(e, "response", None), "status_code", None)
+                wait = 600 if code == 429 else 60 * (k + 1)
+                log("commit retry", type(e).__name__, code, "wait", wait); time.sleep(wait)
+        raise RuntimeError("commit failed")
+
+
+CM = Committer()
 
 
 def put_json(obj, path):
-    json.dump(obj, open("/tmp/up.json", "w"), indent=1, sort_keys=True); put("/tmp/up.json", path)
+    CM.add(path, obj, force=True)
 
 
 # ---------------- winner ----------------
@@ -103,18 +124,25 @@ def winner():
     p = BAKE + "winner.json"
     if p in FILES:
         return json.load(open(get(p)))
-    res = [json.load(open(get(f))) for f in FILES if f.startswith(BAKE + "results/") and f.endswith(".json")]
+    res = [json.load(open(get(f))) for f in FILES if f.startswith(BAKE + "results/") and f.endswith(".json") and "/api-" not in f]
     yn = [k for k in TAGS if k != "catalyst_type"]
-    ok = [r for r in res if min(r["all"][k]["strict_acc"] for k in yn) >= 0.85]
+    # only the 200 clean items decide (gold300 tuned the prompt); models whose numbers lie inside the best model's 95% interval tie,
+    # and a tie goes to the faster model. Models stopped as too slow, or incomplete on new200, are not eligible.
+    ok = [r for r in res if r.get("new200") and r["new200"]["n_items"] >= 200 and not str(r.get("status", "")).startswith("too_slow")
+          and min(r["new200"][k]["strict_acc"] for k in yn) >= 0.85]
     if not ok:
         return None
-    ok.sort(key=lambda r: (-round(sum(r["all"][k]["strict_acc"] for k in yn) / len(yn), 2), r["all"]["sec_per_item"]))
-    w = ok[0]
+    acc = lambda r: sum(r["new200"][k]["strict_acc"] for k in yn) / len(yn)
+    best = max(ok, key=acc)
+    lo = min(best["new200"][k]["ci95"][0] for k in yn)
+    tie = [r for r in ok if acc(r) >= lo]
+    w = min(tie, key=lambda r: r["new200"]["sec_per_item"])
     out = {"model": w["model"], "repo": w["repo"], "file": w["file"], "model_cutoff": w["model_cutoff"], "license": w.get("license"),
-           "rule": "yes/no tags all >= 85% agreement with Claude's labels (not ground truth); most accurate (1-point rounding), then fastest",
-           "yesno_acc": {k: w["all"][k]["strict_acc"] for k in yn}, "catalyst_acc_display_only": w["all"]["catalyst_type"]["strict_acc"],
-           "sec_per_item": w["all"]["sec_per_item"], "chosen_utc": dt.datetime.utcnow().isoformat(timespec="seconds") + "Z",
-           "candidates": [r["model"] for r in res]}
+           "rule": ("new200 yes/no tags all >= 85% agreement with Claude's labels (agreement, not ground truth); models within the most "
+                    "accurate model's 95% interval tie; the tie goes to the fastest. catalyst_type display-only."),
+           "yesno_acc_new200": {k: w["new200"][k]["strict_acc"] for k in yn}, "catalyst_acc_new200_display_only": w["new200"]["catalyst_type"]["strict_acc"],
+           "sec_per_item_new200": w["new200"]["sec_per_item"], "tied_with": [r["model"] for r in tie],
+           "chosen_utc": dt.datetime.utcnow().isoformat(timespec="seconds") + "Z", "candidates": [r["model"] for r in res]}
     put_json(out, p)
     return out
 
@@ -130,10 +158,16 @@ def used_hours():
     return json.load(open(get(p)))["hours"] if p in FILES else 0.0
 
 
-def add_hours(h):
-    p = OUT + f"_budget/{week_key()}.json"
-    cur = json.load(open(get(p)))["hours"] if p in set(API.list_repo_files(REPO, repo_type=RT)) else 0.0
-    put_json({"hours": round(cur + h, 3), "budget": TAGGER_WEEK_HOURS, "updated_utc": dt.datetime.utcnow().isoformat(timespec="seconds") + "Z"}, p)
+WEEK_USED = None
+
+
+def add_hours(h, force=False):
+    global WEEK_USED
+    if WEEK_USED is None:
+        WEEK_USED = used_hours()
+    WEEK_USED += h
+    CM.add(OUT + f"_budget/{week_key()}.json", {"hours": round(WEEK_USED, 3), "budget": TAGGER_WEEK_HOURS,
+                                               "updated_utc": dt.datetime.utcnow().isoformat(timespec="seconds") + "Z"}, force=force)
 
 
 # ---------------- sources ----------------
@@ -353,14 +387,13 @@ def main():
                 break
             rows = run_unit(kind, items, w, m)
             pd.DataFrame(rows).to_parquet("/tmp/unit.parquet", index=False)
-            put("/tmp/unit.parquet", f"{OUT}{kind}/{mo}_{c:03d}.parquet")
+            CM.pending[f"{OUT}{kind}/{mo}_{c:03d}.parquet"] = open("/tmp/unit.parquet", "rb").read()
             n += 1
-            if time.time() - t_last > 1800:
-                add_hours((time.time() - t_last) / 3600); t_last = time.time()
+            add_hours((time.time() - t_last) / 3600); t_last = time.time()   # ledger rides in the same batched commit
             log(kind, mo, c, "rows", len(rows))
     finally:
         srv.kill()
-        add_hours((time.time() - t_last) / 3600)
+        add_hours((time.time() - t_last) / 3600, force=True)
     print("TAGGER_RESULT " + json.dumps({"finished": n == len(units), "units_done": n, "units_left": len(units) - n, "model": w["model"],
                                          "hours": round((time.time() - T0) / 3600, 2), "week": week_key()}), flush=True)
 

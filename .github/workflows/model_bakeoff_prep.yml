@@ -1,0 +1,26 @@
+name: Model bake-off inputs (one-off)
+# 14 Dec 2026 open-model plan, step 1: copies the 300 Claude-labelled Pilot A gold texts to the archive and draws 200 new items (first seen
+# from 10 Dec) for the bake-off, before any label or model run. No model call, no outcome read, counts and hashes only in the log.
+# Research only, not trading advice.
+on:
+  workflow_dispatch: {}
+permissions:
+  contents: read
+jobs:
+  prep:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      HF_TOKEN: ${{ secrets.HF_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: Kemo-Stock/microcap-signal-lab-data
+          ref: checkpoint1
+          token: ${{ secrets.LAB_REPO_TOKEN }}
+          path: lab
+          sparse-checkout: data/pilot_a_gold
+      - run: pip install --quiet pandas pyarrow huggingface_hub
+      - run: python3 scripts/bakeoff_prep.py gold lab
+      - run: python3 scripts/bakeoff_prep.py new200 lab

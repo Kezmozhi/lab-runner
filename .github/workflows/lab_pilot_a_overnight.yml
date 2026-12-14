@@ -1,0 +1,116 @@
+name: Lab Pilot A overnight (runner, manual start, chains itself)
+# Moved from the lab repo (pilot_a_overnight.yml; 663 lab minutes in December) on 14 Dec 2026. Same code (lab branch checkpoint1,
+# code/lab/pilot_a/overnight.py), same settings (--pace 45 --backfill-n 600, legs of at most 330 minutes, resumable), same models, prompt
+# (and so prompt hash), seed 20261208 and items: phase 1 public items (class P): Groq gpt-oss-120b, Groq gpt-oss-20b, Gemini free;
+# phase 2 archive-news backfill (vendor text): Groq models only, never Gemini free. A model that answers 429 rests for an hour.
+# This is the rehearsal/stress run, NOT the registered 100-item Pilot A sample (seed 20261207, data/pilot_a), which it never touches.
+# Groq order rule: a leg starts only after today's night-watch (Tue-Sat) and dossier (Mon-Fri) have run, and it stops by 23:50 UTC so the
+# next day's quota is theirs; the chain stops when the window closes (state is kept; start again to resume). No outcome is read.
+# State: data/pilot_a_overnight on checkpoint1. Only counts are printed (this repo's logs are public).
+# Secrets (names only): GROQ_API_KEY, GEMINI_API_KEY, HF_TOKEN, LAB_REPO_TOKEN. Missing key -> one line "skipped: <SECRET> not set".
+# Research only, display/triage tags only, never a ranking input.
+on:
+  workflow_dispatch:
+    inputs:
+      leg: { description: "this leg", default: "1" }
+      legs: { description: "total legs", default: "2" }
+permissions:
+  contents: read
+  actions: write
+concurrency:
+  group: lab-pilot-a-overnight
+  cancel-in-progress: false
+jobs:
+  leg:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - name: Gate (keys present, lab copy off; key values are never printed)
+        id: gate
+        env:
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          LAB_REPO_TOKEN: ${{ secrets.LAB_REPO_TOKEN }}
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          NEED: "GROQ_API_KEY GEMINI_API_KEY HF_TOKEN"
+          LAB_WF: "pilot_a_overnight.yml"
+        run: |
+          skip() { echo "$1"; echo "go=false" >> "$GITHUB_OUTPUT"; exit 0; }
+          for k in $NEED LAB_REPO_TOKEN; do
+            if [ -z "${!k}" ]; then skip "skipped: $k not set"; fi
+          done
+          st=$(curl -s -H "Authorization: Bearer $LAB_REPO_TOKEN" "https://api.github.com/repos/Kemo-Stock/microcap-signal-lab-data/actions/workflows/$LAB_WF" \
+               | python3 -c "import json,sys; print(json.load(sys.stdin).get('state',''))" 2>/dev/null || true)
+          if [ "$st" = "active" ]; then skip "skipped: the lab copy $LAB_WF is still active (disable it there first; one copy uses the Groq quota)"; fi
+          echo "go=true" >> "$GITHUB_OUTPUT"
+      - name: Groq order rule (night-watch and the dossier get the quota first; bulk never before them)
+        id: order
+        if: steps.gate.outputs.go == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MAXMIN: "330"
+        run: |
+          skip() { echo "$1"; echo "go=false" >> "$GITHUB_OUTPUT"; exit 0; }
+          dow=$(date -u +%u); hm=$((10#$(date -u +%H%M))); today=$(date -u +%Y-%m-%d)
+          api="https://api.github.com/repos/${GITHUB_REPOSITORY}/actions/workflows"
+          state() {  # newest run of a runner workflow created today: "completed", "running" or "none"
+            curl -s -H "Authorization: Bearer $GH_TOKEN" "$api/$1/runs?per_page=5&created=%3E%3D${today}" \
+              | python3 -c "import json,sys; r=json.load(sys.stdin).get('workflow_runs',[]); print('none' if not r else ('completed' if all(x['status']=='completed' for x in r) else 'running'))" 2>/dev/null || echo none; }
+          for w in lab_night_watch.yml lab_dossier.yml; do
+            if [ "$(state $w)" = "running" ]; then skip "skipped: $w is running now (it gets the Groq quota first)"; fi
+          done
+          # night-watch: Tue-Sat 05:20 UTC; wait for today's run, or until 07:00 UTC if its schedule did not fire
+          if [ "$dow" -ge 2 ] && [ "$dow" -le 6 ] && [ "$hm" -lt 700 ] && [ "$(state lab_night_watch.yml)" != "completed" ]; then
+            skip "skipped: today's night-watch has not run yet (bulk Groq use waits for it)"; fi
+          # dossier: Mon-Fri 14:40 UTC; wait for today's run, or until 16:30 UTC if its schedule did not fire
+          if [ "$dow" -le 5 ] && [ "$hm" -lt 1630 ] && [ "$(state lab_dossier.yml)" != "completed" ]; then
+            skip "skipped: today's dossier has not run yet (bulk Groq use waits for it; weekdays from about 15:15 UTC)"; fi
+          # stop before the next UTC day so tomorrow's night-watch and dossier find their quota
+          left=$(( ( $(date -u -d "$today 23:50" +%s) - $(date -u +%s) ) / 60 ))
+          min=$(( left < MAXMIN ? left : MAXMIN ))
+          if [ "$min" -lt 15 ]; then skip "skipped: too close to 00:00 UTC (the Groq day of tomorrow's night-watch)"; fi
+          echo "minutes=$min" >> "$GITHUB_OUTPUT"; echo "go=true" >> "$GITHUB_OUTPUT"
+          echo "Groq order rule passed; this run may use $min minutes"
+      - uses: actions/checkout@v4
+        if: steps.order.outputs.go == 'true'
+        with:
+          repository: Kemo-Stock/microcap-signal-lab-data
+          ref: checkpoint1
+          token: ${{ secrets.LAB_REPO_TOKEN }}
+          sparse-checkout: |
+            code/lab/pilot_a
+            data/pilot_a_overnight
+      - if: steps.order.outputs.go == 'true'
+        run: pip install -q pandas pyarrow huggingface_hub
+      - name: Tag slowly
+        if: steps.order.outputs.go == 'true'
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: |
+          python3 code/lab/pilot_a/overnight.py --minutes "${{ steps.order.outputs.minutes }}" --pace 45 --backfill-n 600 > "$RUNNER_TEMP/o.log" 2>&1 || true
+          grep -E "^(stress|backfill) items|^SUMMARY|^overnight: unexpected" "$RUNNER_TEMP/o.log" | cut -c1-600 || true
+      - name: Save the state (checkpoint1)
+        if: always() && steps.order.outputs.go == 'true'
+        run: |
+          git config user.name "lab-bot"; git config user.email "lab-bot@users.noreply.github.com"
+          git add data/pilot_a_overnight || true
+          if git diff --cached --quiet; then echo "no new state"; exit 0; fi
+          git commit -qm "pilot A overnight leg ${{ github.event.inputs.leg || 1 }} (lab-runner; research only)"
+          for i in 1 2 3 4; do
+            if git pull --rebase -q origin checkpoint1 && git push -q origin HEAD:checkpoint1; then exit 0; fi
+            git rebase --abort 2>/dev/null || true; sleep $((10 * i))
+          done
+          echo "could not push the state to checkpoint1"; exit 1
+      - name: Start the next leg
+        if: steps.order.outputs.go == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          rem=$(cat data/pilot_a_overnight/remaining.txt 2>/dev/null || echo 0)
+          leg=${{ github.event.inputs.leg || 1 }}; legs=${{ github.event.inputs.legs || 2 }}
+          if [ "$rem" -gt 0 ] && [ "$leg" -lt "$legs" ]; then
+            gh workflow run lab_pilot_a_overnight.yml --repo "$GITHUB_REPOSITORY" --ref main -f leg=$((leg+1)) -f legs=$legs
+          else echo "no next leg (remaining $rem, leg $leg of $legs)"; fi

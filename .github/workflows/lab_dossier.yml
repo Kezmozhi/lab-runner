@@ -1,0 +1,75 @@
+name: Lab dossier, shadow (runner)
+# Moved from the lab repo (dossier.yml) to this public repo's free minutes on 14 Dec 2026. Same code (lab branch checkpoint1,
+# code/lab/dossier/dossier.py, --top 5), same slot (14:40 UTC Mon-Fri = 09:40 New York in winter, after the 9:10 list).
+# SHADOW: display only, never sent, never a ranking input. List tickers are lab-internal (class L), so Groq models only (gpt-oss-120b, then
+# gpt-oss-20b; a model that answers 429 is not asked again in the run); never Gemini free. Output data/live/dossier/<day>.md on checkpoint1.
+# The dossier text is NOT printed here (this repo's logs are public); only counts. Bulk Groq jobs here wait for it.
+# Secrets (names only): GROQ_API_KEY, LAB_REPO_TOKEN, SEC_USER_AGENT. Missing key -> one line "skipped: <SECRET> not set", success.
+# Research only, not trading advice.
+on:
+  schedule:
+    - cron: "40 14 * * 1-5"
+  workflow_dispatch:
+    inputs:
+      day: { description: "list day YYYY-MM-DD (blank = today UTC)", default: "" }
+permissions:
+  contents: read
+concurrency:
+  group: lab-dossier
+  cancel-in-progress: false
+jobs:
+  dossier:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Gate (keys present, lab copy off; key values are never printed)
+        id: gate
+        env:
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          LAB_REPO_TOKEN: ${{ secrets.LAB_REPO_TOKEN }}
+          NEED: "GROQ_API_KEY"
+          LAB_WF: "dossier.yml"
+        run: |
+          skip() { echo "$1"; echo "go=false" >> "$GITHUB_OUTPUT"; exit 0; }
+          for k in $NEED LAB_REPO_TOKEN; do
+            if [ -z "${!k}" ]; then skip "skipped: $k not set"; fi
+          done
+          st=$(curl -s -H "Authorization: Bearer $LAB_REPO_TOKEN" "https://api.github.com/repos/Kemo-Stock/microcap-signal-lab-data/actions/workflows/$LAB_WF" \
+               | python3 -c "import json,sys; print(json.load(sys.stdin).get('state',''))" 2>/dev/null || true)
+          if [ "$st" = "active" ]; then skip "skipped: the lab copy $LAB_WF is still active (disable it there first; one copy uses the Groq quota)"; fi
+          echo "go=true" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v4
+        if: steps.gate.outputs.go == 'true'
+        with:
+          repository: Kemo-Stock/microcap-signal-lab-data
+          ref: checkpoint1
+          token: ${{ secrets.LAB_REPO_TOKEN }}
+          sparse-checkout: |
+            code/lab/dossier
+            code/lab/pilot_a
+            data/live/lists
+            data/live/dossier
+      - name: Build the dossier (text to checkpoint1 only)
+        if: steps.gate.outputs.go == 'true'
+        env:
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          SEC_USER_AGENT: ${{ secrets.SEC_USER_AGENT }}
+        run: |
+          day="${{ github.event.inputs.day }}"
+          python3 code/lab/dossier/dossier.py ${day:+--day "$day"} --top 5 > "$RUNNER_TEMP/dossier.log" 2>&1 || true
+          grep -E "^dossier( |:)" "$RUNNER_TEMP/dossier.log" | grep -v unexpected | tail -n 1 || echo "dossier: no summary line"
+          grep -q "dossier: unexpected" "$RUNNER_TEMP/dossier.log" && echo "dossier: stopped on an unexpected error (details kept out of this public log)" || true
+      - name: Save (checkpoint1)
+        if: always() && steps.gate.outputs.go == 'true'
+        run: |
+          git config user.name "lab-bot"; git config user.email "lab-bot@users.noreply.github.com"
+          git add data/live/dossier || true
+          if git diff --cached --quiet; then echo "no new dossier"; exit 0; fi
+          git commit -qm "dossier (shadow, not sent; lab-runner; research only)"
+          for i in 1 2 3 4; do
+            if git pull --rebase -q origin checkpoint1 && git push -q origin HEAD:checkpoint1; then exit 0; fi
+            git rebase --abort 2>/dev/null || true; sleep $((10 * i))
+          done
+          echo "could not push the dossier to checkpoint1"; exit 1

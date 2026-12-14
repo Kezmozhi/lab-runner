@@ -14,6 +14,10 @@ H = {"APCA-API-KEY-ID": os.environ["ALPACA_KEY_ID"], "APCA-API-SECRET-KEY": os.e
 NY = ZoneInfo("America/New_York")
 BAD = set("WZ4CNRUVP7")          # out-of-sequence, average-price, derivative and similar prints: kept out of price signals
 os.makedirs(outdir, exist_ok=True)
+NOWCAP = datetime.now(timezone.utc) - timedelta(minutes=20)   # SIP data inside the last 15 minutes is refused
+def cap(ts):
+    t = datetime.strptime(ts, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+    return min(t, NOWCAP).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 def get(url):
     for k in range(6):
@@ -43,7 +47,7 @@ def paged(path, q, key, maxpages=10**6):
 day_rows = []
 for i in range(0, len(syms), 100):
     d, _ = paged("bars", {"symbols": ",".join(syms[i:i+100]), "timeframe": "1Day", "start": "2026-11-01",
-                          "end": "2026-12-15", "adjustment": "split", "feed": "sip", "limit": 10000}, "bars")
+                          "end": NOWCAP.strftime("%Y-%m-%dT%H:%M:%SZ"), "adjustment": "split", "feed": "sip", "limit": 10000}, "bars")
     for s, bars in d.items():
         for b in bars: day_rows.append((s, b["t"][:10], b["o"], b["h"], b["l"], b["c"], b["v"], b.get("n"), b.get("vw")))
 D = pd.DataFrame(day_rows, columns=["symbol", "date", "o", "h", "l", "c", "v", "n", "vw"]).drop_duplicates(["symbol", "date"])
@@ -60,7 +64,7 @@ def utc(day, hh, mm):
 mrows = []
 for i in range(0, len(syms), 50):
     d, _ = paged("bars", {"symbols": ",".join(syms[i:i+50]), "timeframe": "1Min", "start": utc(last10[0], 4, 0),
-                          "end": utc(last10[-1], 20, 0), "adjustment": "raw", "feed": "sip", "limit": 10000}, "bars")
+                          "end": cap(utc(last10[-1], 20, 0)), "adjustment": "raw", "feed": "sip", "limit": 10000}, "bars")
     for s, bars in d.items():
         for b in bars: mrows.append((s, b["t"], b["o"], b["h"], b["l"], b["c"], b["v"], b.get("n"), b.get("vw")))
 M = pd.DataFrame(mrows, columns=["symbol", "t", "o", "h", "l", "c", "v", "n", "vw"])
@@ -89,7 +93,7 @@ pd.DataFrame(irows).to_csv(f"{outdir}/intraday.csv", index=False)
 
 # ---- trades, last 3 sessions, tick-rule order flow (aggregates only)
 def flow(s, day):
-    d, trunc = paged("trades", {"symbols": s, "start": utc(day, 4, 0), "end": utc(day, 20, 0), "feed": "sip", "limit": 10000},
+    d, trunc = paged("trades", {"symbols": s, "start": utc(day, 4, 0), "end": cap(utc(day, 20, 0)), "feed": "sip", "limit": 10000},
                      "trades", maxpages=40)
     t = d.get(s, [])
     if not t: return None

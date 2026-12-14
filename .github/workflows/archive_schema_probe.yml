@@ -1,0 +1,19 @@
+name: Archive schema probe (open-model jobs)
+# Prints column names, types, row counts and date ranges of archive files (no text content). Research only, not trading advice.
+on:
+  workflow_dispatch:
+    inputs:
+      patterns: { description: "space-separated glob patterns (empty: the default list)", required: false, default: "" }
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      HF_TOKEN: ${{ secrets.HF_TOKEN }}
+      P: ${{ inputs.patterns }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: pip install --quiet pandas pyarrow huggingface_hub
+      - run: python3 scripts/archive_schema_probe.py $P

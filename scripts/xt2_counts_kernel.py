@@ -60,7 +60,13 @@ if head != LAB_COMMIT:
     result({"step": STEP, "error": "the dataset's checkout is at %%s, not the recorded %%s: not run" %% (head, LAB_COMMIT)}); sys.exit(0)
 os.environ.update({"GIT_NO_LAZY_FETCH": "1", "GIT_AUTHOR_NAME": "lab-bot", "GIT_AUTHOR_EMAIL": "lab-bot@users.noreply.github.com",
                    "GIT_COMMITTER_NAME": "lab-bot", "GIT_COMMITTER_EMAIL": "lab-bot@users.noreply.github.com"})
-subprocess.run([sys.executable, "-m", "pip", "install", "--quiet", "huggingface_hub"], check=False)
+# the labellers of amendments 82 and 84 import talib (TA-Lib wheels carry the C library); Kaggle's image has numba, scipy and sklearn
+subprocess.run([sys.executable, "-m", "pip", "install", "--quiet", "huggingface_hub", "TA-Lib"], check=False)
+try:
+    import talib
+    print("talib %%s" %% talib.__version__, flush=True)
+except Exception as e:
+    result({"step": STEP, "error": "talib could not be installed: %%s" %% e}); sys.exit(0)
 os.makedirs("/kaggle/tmp/hf", exist_ok=True)
 sys.path[:0] = [os.path.join(REPO, "code/lab/a93"), os.path.join(REPO, "code/lab")]
 os.chdir(REPO)

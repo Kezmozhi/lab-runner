@@ -41,6 +41,7 @@ jobs:
       - name: Completeness guard
         env:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          LAB_REPO_TOKEN: ${{ secrets.LAB_REPO_TOKEN }}     # (14 Dec) judge-input commit history through the API (this checkout is shallow)
         working-directory: lab
         run: |
           git fetch -q --depth=1 origin +refs/heads/supervision:refs/remotes/origin/supervision +refs/heads/main:refs/remotes/origin/main || true

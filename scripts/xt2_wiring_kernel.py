@@ -1,11 +1,14 @@
 """Builds the Kaggle kernel of amendment 93 erratum 4's A93E4-19 wiring columns check (lab code/lab/a93/wiring_columns_check.py), inputs only.
-The lab code (code/lab/*.py and code/lab/a93/*.py, tests left out) is packed from a lab checkout into the kernel script, so the kernel needs no GitHub
+The lab code (the modules in FILES) is packed from a lab checkout into the kernel script, so the kernel needs no GitHub
 token; it reads the archive with the token file of the private dataset kareemelsheikh2026/lab-hf-token and never prints it.
 usage: python3 scripts/xt2_wiring_kernel.py build <lab checkout> <out folder>
 Research only, not trading advice."""
 import base64, glob, hashlib, io, json, os, subprocess, sys, tarfile
 
 SLUG = "kareemelsheikh2026/xt2-wiring-columns-check"
+# the modules the check imports (a Kaggle script must stay small; a larger bundle was refused with 400 on 15 Dec 2026)
+FILES = ["code/lab/gate_common.py", "code/lab/a72_stage5.py", "code/lab/a72_driver.py"] + ["code/lab/a93/%s.py" % m for m in (
+    "archive_inputs", "builder", "block_g", "loader", "gates", "wiring_columns_check")]
 BOOT = r'''"""A93E4-19 wiring columns check (amendment 93 erratum 4), inputs only. Lab commit %(sha)s. Research only, not trading advice."""
 import base64, hashlib, io, os, subprocess, sys, tarfile
 LAB_COMMIT = "%(sha)s"
@@ -23,8 +26,7 @@ WC.main(["--out", "/kaggle/working/out", "--lab-commit", LAB_COMMIT, "--code-sha
 
 
 def bundle(lab):
-    files = sorted(f for f in glob.glob(os.path.join(lab, "code/lab/*.py")) + glob.glob(os.path.join(lab, "code/lab/a93/*.py"))
-                   if not os.path.basename(f).startswith("test_") and os.path.basename(f) != "conftest.py")
+    files = [os.path.join(lab, f) for f in FILES]
     buf = io.BytesIO()
     with tarfile.open(fileobj=buf, mode="w:gz", compresslevel=9) as t:
         for f in files:

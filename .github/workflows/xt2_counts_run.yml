@@ -62,7 +62,7 @@ jobs:
           SHA=$(git -C lab rev-parse HEAD); echo "lab commit: $SHA"
           D="$RUNNER_TEMP/clone"
           git clone -q --filter=blob:none --no-checkout -b "$BR" "https://x-access-token:${LAB_REPO_TOKEN}@github.com/Kemo-Stock/microcap-signal-lab-data.git" "$D"
-          git -C "$D" sparse-checkout set --no-cone '/code/' '/prereg/' '/docs/a75_run3_2026-12-09/' '/docs/floor_check_sources_2026-12-01/' \
+          git -C "$D" sparse-checkout set --no-cone '/*' '!/*/' '/docs/*' '!/docs/*/' '/code/' '/prereg/' '/docs/a75_run3_2026-12-09/' '/docs/floor_check_sources_2026-12-01/' \
               '/docs/xt2_wiring_columns_check/' '/docs/xt2_counts_run/' '/docs/a93_counts.md' '/docs/a93_counts.json' '/data/live/universe_excluded.csv'
           git -C "$D" checkout -q "$BR"
           [ "$(git -C "$D" rev-parse HEAD)" = "$SHA" ] || { echo "::error::the clone is not at $SHA"; exit 1; }

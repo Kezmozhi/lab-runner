@@ -33,8 +33,14 @@ def result(d):
     print(TAG + " " + json.dumps(d), flush=True)
 
 
+# the checkout is unpacked with the runner's file owner: git must accept it (safe.directory), for this script and for the gate's own git calls
+os.environ.update({"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "safe.directory", "GIT_CONFIG_VALUE_0": "*"})
+
+
 def git(*a):
     r = subprocess.run(["git", "-C", REPO] + list(a), capture_output=True, text=True)
+    if r.returncode != 0:
+        print("git %%s: %%s" %% (a[0], r.stderr.strip()[:300]), flush=True)
     return r.stdout.strip()
 
 
@@ -43,7 +49,7 @@ os.makedirs("/kaggle/tmp", exist_ok=True)
 tg = sorted(glob.glob("/kaggle/input/**/lab.tgz", recursive=True))
 if tg:
     os.makedirs(REPO, exist_ok=True)
-    tarfile.open(tg[0], "r:gz").extractall(REPO)
+    tarfile.open(tg[0], "r:gz").extractall(REPO, numeric_owner=True)
 else:
     heads = sorted(glob.glob("/kaggle/input/**/.git/HEAD", recursive=True))
     if not heads:

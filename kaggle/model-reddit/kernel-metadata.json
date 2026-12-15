@@ -1,0 +1,1 @@
+{"id": "kareemelsheikh2026/model-reddit", "title": "model-reddit", "code_file": "reddit.py", "language": "python", "kernel_type": "script", "is_private": true, "enable_gpu": true, "enable_internet": true, "dataset_sources": ["kareemelsheikh2026/lab-hf-token"], "competition_sources": [], "kernel_sources": [], "machine_shape": "NvidiaTeslaT4"}

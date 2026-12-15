@@ -1,0 +1,62 @@
+name: Reddit stream (runner)
+# (15 Dec 2026) The Reddit part of the site Worker's social stream, moved here: Arctic Shift refuses the Worker's Cloudflare address (HTTP 429
+# even at 2 requests an hour; last good poll 2026-12-07T06:59Z) and answers this runner. Same 25 subreddits and the same ticker / thread / claim
+# rules (the lab's webapp/worker/src, branch checkpoint1, run by scripts/reddit_stream/rows.mjs); rows merged into the private archive's
+# social_stream/reddit/<day>.parquet (the nightly export's format), one Hugging Face commit per run. Pacing: one request every 1.5 s, stop on 429
+# (cursors kept). Every 15 minutes on weekdays, hourly on weekends. Logs print counts only. Research only, not trading advice.
+on:
+  schedule:
+    - cron: "*/15 * * * 1-5"
+    - cron: "7 * * * 0,6"
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "live (Arctic Shift from the watermarks) or backfill (from the archive's daily Reddit intake)"
+        required: false
+        default: "live"
+      from:
+        description: "backfill: first UTC day (YYYY-MM-DD)"
+        required: false
+        default: ""
+      to:
+        description: "backfill: last UTC day (YYYY-MM-DD)"
+        required: false
+        default: ""
+permissions:
+  contents: read
+concurrency:
+  group: reddit-stream
+  cancel-in-progress: false
+jobs:
+  reddit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: Kemo-Stock/microcap-signal-lab-data
+          ref: checkpoint1
+          token: ${{ secrets.LAB_REPO_TOKEN }}
+          path: lab
+          sparse-checkout: webapp/worker/src
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Install
+        run: pip install -q pandas pyarrow huggingface_hub requests
+      - name: Read and merge
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          MODE: ${{ inputs.mode || 'live' }}
+          D0: ${{ inputs.from }}
+          D1: ${{ inputs.to }}
+        run: |
+          if [ "$MODE" = "backfill" ]; then
+            python3 -I scripts/reddit_stream/reddit_stream.py backfill --lab-src lab/webapp/worker/src --from "$D0" --to "$D1"
+          else
+            python3 -I scripts/reddit_stream/reddit_stream.py live --lab-src lab/webapp/worker/src --start 2026-12-14T00:00:00 --budget-s 600
+          fi

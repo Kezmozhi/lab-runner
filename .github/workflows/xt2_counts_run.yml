@@ -61,15 +61,17 @@ jobs:
           case "$st" in *RUNNING*|*QUEUED*|*running*|*queued*) echo "running: not pushed"; exit 0;; esac
           SHA=$(git -C lab rev-parse HEAD); echo "lab commit: $SHA"
           D="$RUNNER_TEMP/clone"
-          git clone -q --filter=blob:none --no-checkout -b "$BR" "https://x-access-token:${LAB_REPO_TOKEN}@github.com/Kemo-Stock/microcap-signal-lab-data.git" "$D"
-          git -C "$D" sparse-checkout set --no-cone '/code/' '/prereg/' '/docs/a75_run3_2026-12-09/' '/docs/floor_check_sources_2026-12-01/' \
-              '/docs/xt2_wiring_columns_check/' '/docs/xt2_counts_run/' '/docs/a93_counts.md' '/docs/a93_counts.json' '/data/live/universe_excluded.csv'
-          git -C "$D" checkout -q "$BR"
+          # a FULL clone: every blob of every commit, so git can build trees offline in the kernel (attempt 1 stopped on a blob-less checkout)
+          git clone -q -b "$BR" "https://x-access-token:${LAB_REPO_TOKEN}@github.com/Kemo-Stock/microcap-signal-lab-data.git" "$D"
           [ "$(git -C "$D" rev-parse HEAD)" = "$SHA" ] || { echo "::error::the clone is not at $SHA"; exit 1; }
           git -C "$D" remote remove origin
           rm -f "$D/.git/FETCH_HEAD"
           if grep -rIl "x-access-token" "$D/.git" >/dev/null 2>&1; then echo "::error::a token is left in the clone"; exit 1; fi
           echo "commits in the clone: $(git -C "$D" rev-list --count HEAD)"
+          git -C "$D" config --get extensions.partialclone && { echo "::error::the clone is partial"; exit 1; }
+          git -C "$D" fsck --full --no-dangling >"$RUNNER_TEMP/fsck.txt" 2>&1 || { echo "::error::git fsck failed"; tail -5 "$RUNNER_TEMP/fsck.txt"; exit 1; }
+          [ -s "$RUNNER_TEMP/fsck.txt" ] && { echo "::error::git fsck reported problems"; tail -5 "$RUNNER_TEMP/fsck.txt"; exit 1; }
+          echo "git fsck --full: clean; work tree status: $(git -C "$D" status --porcelain | wc -l) changed files"
           mkdir -p "$RUNNER_TEMP/ds"
           tar -C "$D" -czf "$RUNNER_TEMP/ds/lab.tgz" .
           ls -la "$RUNNER_TEMP/ds/lab.tgz" | awk '{print "lab.tgz bytes:", $5}'
@@ -79,6 +81,7 @@ jobs:
           else
             kaggle datasets create -p "$RUNNER_TEMP/ds" 2>&1 | sed 's/[A-Za-z0-9_-]\{30,\}/[masked]/g' | tail -2
           fi
+          sleep 60
           for i in $(seq 1 60); do s=$(kaggle datasets status "$KDATA" 2>&1 | tail -1); echo "dataset: $s"; [ "$s" = ready ] && break; sleep 10; done
           python3 scripts/xt2_counts_kernel.py build "$STEP" "$SHA" "$RUNNER_TEMP/k"
           kaggle kernels push -p "$RUNNER_TEMP/k" 2>&1 | sed 's/[A-Za-z0-9_-]\{30,\}/[masked]/g' | tail -3

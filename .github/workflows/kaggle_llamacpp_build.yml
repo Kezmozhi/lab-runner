@@ -2,7 +2,9 @@ name: Kaggle llama.cpp GPU build (one-off)
 # Open item 5 (14 Dec 2026): build llama.cpp on the Kaggle GPU machine itself (kernel kareemelsheikh2026/llamacpp-gpu-build), watch it and
 # print its result line. About 20-30 GPU minutes of the weekly 30 hours. Never prints a key. Research only, not trading advice.
 on:
-  workflow_dispatch: {}
+  workflow_dispatch:
+    inputs:
+      mode: { description: "build (push and watch) or errors (read the last run's compiler error lines only)", required: false, default: build }
 permissions:
   contents: read
 jobs:
@@ -19,6 +21,18 @@ jobs:
       - name: Push and watch
         run: |
           S=kareemelsheikh2026/llamacpp-gpu-build
+          if [ "${{ inputs.mode }}" = "errors" ]; then
+            mkdir -p out && kaggle kernels output "$S" -p out >/dev/null 2>&1 || true
+            cat out/*.log 2>/dev/null | python3 -c "
+          import sys, json
+          raw = sys.stdin.read()
+          try: rows = json.loads(raw)
+          except Exception: rows = [{'data': raw}]
+          txt = ''.join(r.get('data', '') for r in rows)
+          keep = [l for l in txt.splitlines() if any(k in l.lower() for k in ('error', 'fatal', 'not found', 'killed', 'cmake', '\$ '))]
+          print('\n'.join(keep[-60:]))"
+            exit 0
+          fi
           kaggle kernels push -p kaggle/llamacpp-gpu-build 2>&1 | sed 's/[A-Za-z0-9_-]\{30,\}/[masked]/g' | tail -3
           for i in $(seq 1 100); do
             sleep 60

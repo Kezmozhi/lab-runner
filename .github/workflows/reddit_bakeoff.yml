@@ -1,0 +1,37 @@
+name: Reddit reading bake-off (15 Dec 2026)
+# Draws the items, copies locked label files to the archive, and scores the Kaggle run (scripts/reddit_bakeoff/rb.py). Item text, labels
+# and model output stay in the private archive and the lab repo's private transfer branch; this public log prints counts and SHA-256 only.
+# Inference only: no model is trained on Reddit text. Research only, not trading advice.
+on:
+  workflow_dispatch:
+    inputs:
+      action: { description: "draw, upload or score", required: true, default: draw }
+      name: { description: "upload: labels file name on the transfer branch (labels_claude.json or labels_second.json)", required: false, default: labels_claude.json }
+permissions:
+  contents: read
+concurrency:
+  group: reddit-bakeoff
+  cancel-in-progress: false
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: Kemo-Stock/microcap-signal-lab-data
+          ref: live
+          token: ${{ secrets.LAB_REPO_TOKEN }}
+          path: lab
+          sparse-checkout: code/colab
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: pip install -q pandas pyarrow huggingface_hub
+      - env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          LAB_REPO_TOKEN: ${{ secrets.LAB_REPO_TOKEN }}
+          ACT: ${{ inputs.action }}
+          NAME: ${{ inputs.name }}
+        run: python3 -I scripts/reddit_bakeoff/rb.py "$ACT" --lab lab --name "$NAME"

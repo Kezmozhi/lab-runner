@@ -1,4 +1,6 @@
-"""(15 Dec) Shared libraries: the static build failed at CMake generate (a static CUDA library target is missing with CUDA 13 on Kaggle),
+"""(15 Dec, 2nd fix) GGML_CUDA_NO_VMM=ON: the CUDA target links CUDA::cuda_driver, which the Kaggle build image cannot find at
+CMake time (CMakeLists.txt:180 "target was not found"); without VMM it is not linked. The stubs folder is on the library path too.
+(15 Dec) Shared libraries: the static build failed at CMake generate (a static CUDA library target is missing with CUDA 13 on Kaggle),
 then at the link. The .so files ship beside the binaries; the loader sets LD_LIBRARY_PATH to that folder.
 llama.cpp built ON the Kaggle GPU machine (T4, CUDA arch 75), so its CUDA libraries match the machine (open item 5, 14 Dec 2026).
 The earlier CPU-built binary failed on the GPU machine with mismatched CUDA libraries. Saves the build as a tar.gz in the kernel output and
@@ -15,7 +17,7 @@ info = {"nvidia_smi": sh("nvidia-smi --query-gpu=name,driver_version --format=cs
 W = "/kaggle/working"
 sh("git clone --depth 1 https://github.com/ggml-org/llama.cpp", cwd="/tmp")
 info["commit"] = sh("git rev-parse HEAD", cwd="/tmp/llama.cpp").stdout.strip()
-r = sh("cmake -B build -DGGML_CUDA=ON -DCMAKE_CUDA_ARCHITECTURES=75 -DLLAMA_CURL=OFF -DBUILD_SHARED_LIBS=ON -DCMAKE_BUILD_RPATH_USE_ORIGIN=ON -DCMAKE_BUILD_TYPE=Release",
+r = sh("cmake -B build -DGGML_CUDA=ON -DGGML_CUDA_NO_VMM=ON -DCMAKE_LIBRARY_PATH=/usr/local/cuda/lib64/stubs -DCMAKE_CUDA_ARCHITECTURES=75 -DLLAMA_CURL=OFF -DBUILD_SHARED_LIBS=ON -DCMAKE_BUILD_RPATH_USE_ORIGIN=ON -DCMAKE_BUILD_TYPE=Release",
        cwd="/tmp/llama.cpp")
 r = sh("cmake --build build --config Release -j 2 --target llama-server llama-cli llama-bench", cwd="/tmp/llama.cpp")
 bins = [p for p in glob.glob("/tmp/llama.cpp/build/bin/*") if os.path.isfile(p)]

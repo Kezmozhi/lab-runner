@@ -1,0 +1,138 @@
+name: XT2 counts-only run (A93; gate flags, then the counts-only gate; inputs only, Kaggle)
+# Amendment 93 6.1 (erratum 4): step "flags" runs code/lab/a93/make_gate_flags.py on the archive on Kaggle and commits docs/xt2_counts_run/a93_gate_flags.json
+# (and its .sha256) to the lab branch; step "gate" runs code/lab/a93/counts_gate.py main() with that JSON, unchanged settings, on Kaggle. The kernel gets no
+# GitHub token: "push" hands it the lab branch as a private Kaggle dataset (full-history blob-less sparse clone, remote removed) and starts the kernel;
+# "collect" pushes the commits the gate made (the route line, same SHA, from route.bundle), then commits docs/a93_counts.md and .json if the gate
+# finished, and the run's result (passed, or the GateStop message and where it stopped) to docs/xt2_counts_run/. Never a permanent branch; never over
+# an existing counts file. This public log prints counts and stop messages only, never a data row or a key. Research only, not trading advice.
+on:
+  workflow_dispatch:
+    inputs:
+      lab_branch: { description: "lab branch (not a permanent branch)", required: true, default: xt2-counts-run }
+      step: { description: "flags or gate", required: true }
+      action: { description: "push or collect", required: true, default: collect }
+permissions:
+  contents: read
+concurrency:
+  group: xt2-counts-run
+  cancel-in-progress: false
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      KAGGLE_USERNAME: ${{ secrets.KAGGLE_USERNAME }}
+      KAGGLE_KEY: ${{ secrets.KAGGLE_KEY }}
+      KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
+      KDATA: kareemelsheikh2026/xt2-lab-checkout
+      BR: ${{ inputs.lab_branch }}
+      STEP: ${{ inputs.step }}
+      ACT: ${{ inputs.action }}
+    steps:
+      - name: Refuse a permanent lab branch
+        run: |
+          case "$BR" in main|live|checkpoint1|supervision|news-state|radar-data|a72-prefetch|"") echo "::error::refused: '$BR' is a permanent branch"; exit 1;; esac
+          case "$ACT" in push|collect) ;; *) echo "::error::action must be push or collect"; exit 1;; esac
+          case "$STEP" in flags) echo "SLUG=kareemelsheikh2026/xt2-gate-flags" >> $GITHUB_ENV;; gate) echo "SLUG=kareemelsheikh2026/xt2-counts-gate" >> $GITHUB_ENV;; *) echo "::error::step must be flags or gate"; exit 1;; esac
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: Kemo-Stock/microcap-signal-lab-data
+          ref: ${{ inputs.lab_branch }}
+          token: ${{ secrets.LAB_REPO_TOKEN }}
+          path: lab
+          fetch-depth: 1
+      - run: pip install --quiet --upgrade kaggle
+      - name: Push (the lab checkout as a private dataset, then the kernel)
+        if: inputs.action == 'push'
+        env:
+          LAB_REPO_TOKEN: ${{ secrets.LAB_REPO_TOKEN }}
+        run: |
+          set -e
+          if [ "$STEP" = flags ]; then
+            [ -e lab/docs/xt2_counts_run/a93_gate_flags.json ] && { echo "gate flags are already on $BR: not run again"; exit 0; }
+          else
+            [ -e lab/docs/xt2_counts_run/a93_gate_flags.json ] || { echo "::error::no gate flags on $BR: run step flags first"; exit 1; }
+            for f in lab/docs/a93_counts.md lab/docs/a93_counts.json lab/docs/xt2_counts_run/gate_run_result.json; do
+              [ -e "$f" ] && { echo "$f is already on $BR: the gate is not run again"; exit 0; }
+            done
+          fi
+          st=$(kaggle kernels status "$SLUG" 2>&1 | tail -1 | sed 's/[A-Za-z0-9_-]\{30,\}/[masked]/g'); echo "status: $st"
+          case "$st" in *RUNNING*|*QUEUED*|*running*|*queued*) echo "running: not pushed"; exit 0;; esac
+          SHA=$(git -C lab rev-parse HEAD); echo "lab commit: $SHA"
+          D="$RUNNER_TEMP/clone"
+          git clone -q --filter=blob:none --no-checkout -b "$BR" "https://x-access-token:${LAB_REPO_TOKEN}@github.com/Kemo-Stock/microcap-signal-lab-data.git" "$D"
+          git -C "$D" sparse-checkout set --no-cone '/code/' '/prereg/' '/docs/a75_run3_2026-12-09/' '/docs/floor_check_sources_2026-12-01/' \
+              '/docs/xt2_wiring_columns_check/' '/docs/xt2_counts_run/' '/docs/a93_counts.md' '/docs/a93_counts.json' '/data/live/universe_excluded.csv'
+          git -C "$D" checkout -q "$BR"
+          [ "$(git -C "$D" rev-parse HEAD)" = "$SHA" ] || { echo "::error::the clone is not at $SHA"; exit 1; }
+          git -C "$D" remote remove origin
+          rm -f "$D/.git/FETCH_HEAD"
+          if grep -rIl "x-access-token" "$D/.git" >/dev/null 2>&1; then echo "::error::a token is left in the clone"; exit 1; fi
+          echo "commits in the clone: $(git -C "$D" rev-list --count HEAD)"
+          mkdir -p "$RUNNER_TEMP/ds"
+          tar -C "$D" -czf "$RUNNER_TEMP/ds/lab.tgz" .
+          ls -la "$RUNNER_TEMP/ds/lab.tgz" | awk '{print "lab.tgz bytes:", $5}'
+          printf '{"title": "xt2-lab-checkout", "id": "%s", "licenses": [{"name": "other"}]}\n' "$KDATA" > "$RUNNER_TEMP/ds/dataset-metadata.json"
+          if kaggle datasets status "$KDATA" 2>&1 | grep -qi ready; then
+            kaggle datasets version -p "$RUNNER_TEMP/ds" -m "lab $SHA" 2>&1 | sed 's/[A-Za-z0-9_-]\{30,\}/[masked]/g' | tail -2
+          else
+            kaggle datasets create -p "$RUNNER_TEMP/ds" 2>&1 | sed 's/[A-Za-z0-9_-]\{30,\}/[masked]/g' | tail -2
+          fi
+          for i in $(seq 1 60); do s=$(kaggle datasets status "$KDATA" 2>&1 | tail -1); echo "dataset: $s"; [ "$s" = ready ] && break; sleep 10; done
+          python3 scripts/xt2_counts_kernel.py build "$STEP" "$SHA" "$RUNNER_TEMP/k"
+          kaggle kernels push -p "$RUNNER_TEMP/k" 2>&1 | sed 's/[A-Za-z0-9_-]\{30,\}/[masked]/g' | tail -3
+      - name: Collect (status; once complete, the result line, then the commits and files)
+        if: inputs.action == 'collect'
+        env:
+          LAB_REPO_TOKEN: ${{ secrets.LAB_REPO_TOKEN }}
+        run: |
+          st=$(kaggle kernels status "$SLUG" 2>&1 | tail -1 | sed 's/[A-Za-z0-9_-]\{30,\}/[masked]/g'); echo "status: $st"
+          case "$st" in *COMPLETE*|*complete*|*ERROR*|*error*|*CANCEL*|*cancel*) ;; *) echo "not finished"; exit 0;; esac
+          mkdir -p out && kaggle kernels output "$SLUG" -p out >/dev/null 2>&1 || true
+          ls out out/out 2>/dev/null | head -20
+          cat out/*.log 2>/dev/null | python3 -c "
+          import sys, json
+          for line in sys.stdin:
+              try: d = json.loads(line) if line.lstrip().startswith(('{', '[')) else None
+              except Exception: d = None
+              items = d if isinstance(d, list) else [d] if d else [{'data': line}]
+              for x in items:
+                  t = str(x.get('data', '')) if isinstance(x, dict) else ''
+                  if any(k in t for k in ('XT2_FLAGS_RESULT', 'XT2_COUNTS_RESULT', 'GATE_FLAGS_RESULT', 'Error', 'Traceback', 'MissingInput', 'GateStop', 'OutcomeReadBlocked')):
+                      print(t.rstrip()[:1500])
+          " | tail -30
+          R=$(ls out/out/gate_result.json out/gate_result.json 2>/dev/null | head -1)
+          [ -n "$R" ] || { echo "no result file: the run confirms nothing"; exit 0; }
+          O=$(dirname "$R")
+          cd lab
+          git config user.name "lab-bot"; git config user.email "lab-bot@users.noreply.github.com"
+          URL="https://x-access-token:${LAB_REPO_TOKEN}@github.com/Kemo-Stock/microcap-signal-lab-data.git"
+          mkdir -p docs/xt2_counts_run
+          if [ "$STEP" = flags ]; then
+            [ -e docs/xt2_counts_run/a93_gate_flags.json ] && { echo "gate flags are already on $BR: not replaced"; exit 0; }
+            [ -e "../$O/a93_gate_flags.json" ] || { echo "no gate flags written"; exit 0; }
+            cp "../$O/a93_gate_flags.json" docs/xt2_counts_run/a93_gate_flags.json
+            (cd docs/xt2_counts_run && sha256sum a93_gate_flags.json > a93_gate_flags.sha256 && cat a93_gate_flags.sha256)
+            cp "../$R" docs/xt2_counts_run/gate_flags_run_result.json
+            git add docs/xt2_counts_run
+            git commit -q -m "A93 counts-only run, step 1: the --gate-flags JSON from make_gate_flags.py on the archive (Kaggle $SLUG; inputs only, no outcome read)"
+          else
+            [ -e docs/xt2_counts_run/gate_run_result.json ] && { echo "a gate result is already on $BR: not replaced"; exit 0; }
+            base=$(git rev-parse HEAD)
+            if [ -e "../$O/route.bundle" ]; then
+              git bundle verify "../$O/route.bundle" >/dev/null 2>&1 || { echo "::error::route.bundle does not apply to $base"; exit 1; }
+              git fetch -q "../$O/route.bundle" HEAD
+              [ "$(git rev-parse FETCH_HEAD~1)" = "$base" ] || git merge-base --is-ancestor "$base" FETCH_HEAD || { echo "::error::the gate's commits do not follow $base"; exit 1; }
+              git merge -q --ff-only FETCH_HEAD
+              echo "the gate's commits (route line): $(git rev-list --reverse $base..HEAD | tr '\n' ' ')"
+            fi
+            if [ -e "../$O/a93_counts.json" ]; then
+              cp "../$O/a93_counts.md" "../$O/a93_counts.json" docs/
+              git add docs/a93_counts.md docs/a93_counts.json
+            fi
+            cp "../$R" docs/xt2_counts_run/gate_run_result.json
+            git add docs/xt2_counts_run/gate_run_result.json
+            git commit -q -m "A93 counts-only gate (Kaggle $SLUG): the counts files and the run's result (inputs only, no outcome read)"
+          fi
+          git push -q "$URL" "HEAD:$BR" && echo "committed to $BR: $(git rev-parse HEAD)"

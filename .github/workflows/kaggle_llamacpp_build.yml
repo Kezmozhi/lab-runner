@@ -43,3 +43,4 @@ jobs:
           ls -la out
           grep -h "LLAMACPP_BUILD_RESULT" out/*.log out/*.txt 2>/dev/null | tail -1 || true
           cat out/build_info.json 2>/dev/null | head -30 || true
+          grep -hq '"ok": true' out/*.log 2>/dev/null || { echo "build failed: no llama-server (run with mode=errors for the compiler lines)"; exit 1; }

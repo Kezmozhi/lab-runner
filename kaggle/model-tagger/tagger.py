@@ -305,7 +305,8 @@ def start(m):
     for s, t in (m.get("link") or {}).items():
         os.symlink(os.path.join(d, s), os.path.join(d, t))
     p = subprocess.Popen([llama_bin(), "-m", os.path.join(d, m["load"]), "-ngl", "99", "-c", "16384", "--parallel", "4", "--port", str(PORT),
-                          "--jinja", "--no-webui"], stdout=open("/tmp/server.log", "w"), stderr=subprocess.STDOUT)
+                          "--jinja", "--no-webui"], stdout=open("/tmp/server.log", "w"), stderr=subprocess.STDOUT,
+                         env=dict(os.environ, LD_LIBRARY_PATH="/tmp/llama/bin:" + os.environ.get("LD_LIBRARY_PATH", "")))
     for _ in range(240):
         time.sleep(5)
         try:

@@ -51,8 +51,13 @@ def to_rows(src, items, uni_path, threads):
     with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as f:
         json.dump({k: v[0] for k, v in threads.items()}, f)
         tp = f.name
-    inp = "\n".join(json.dumps({"kind": k, "sub": s, "d": d}) for k, s, d in items) + "\n"
-    r = subprocess.run(["node", os.path.join(HERE, "rows.mjs"), src, uni_path, tp], input=inp, capture_output=True, text=True, check=True)
+    def clean(d):                                             # pandas NaN is not JSON: None
+        return {k: (None if isinstance(v, float) and v != v else v) for k, v in d.items()}
+    inp = "\n".join(json.dumps({"kind": k, "sub": s, "d": clean(d)}, allow_nan=False) for k, s, d in items) + "\n"
+    r = subprocess.run(["node", os.path.join(HERE, "rows.mjs"), src, uni_path, tp], input=inp, capture_output=True, text=True)
+    if r.returncode:
+        print("rows.mjs failed: " + (r.stderr or "")[-600:], flush=True)
+        raise SystemExit(1)
     rows, new = [], {}
     for line in r.stdout.splitlines():
         if not line.strip():

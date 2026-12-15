@@ -286,7 +286,8 @@ def llama_bin():
     f = sorted(x for x in FILES if x.startswith("tools/llamacpp/") and x.endswith(".tar.gz"))[-1]
     with tarfile.open(get(f)) as t:
         t.extractall("/tmp/llama")
-    os.chmod("/tmp/llama/bin/llama-server", 0o755)
+    for x in glob.glob("/tmp/llama/bin/*"):
+        os.chmod(x, 0o755)
     return "/tmp/llama/bin/llama-server"
 
 

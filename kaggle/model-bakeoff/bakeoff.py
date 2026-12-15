@@ -179,7 +179,8 @@ def llama_bin():
     f = sorted(x for x in API.list_repo_files(REPO, repo_type=RT) if x.startswith("tools/llamacpp/") and x.endswith(".tar.gz"))[-1]
     with tarfile.open(get(f)) as t:
         t.extractall("/tmp/llama")
-    os.chmod("/tmp/llama/bin/llama-server", 0o755)
+    for x in glob.glob("/tmp/llama/bin/*"):
+        os.chmod(x, 0o755)
     log("llama.cpp", f)
     return "/tmp/llama/bin/llama-server"
 
@@ -187,7 +188,8 @@ def llama_bin():
 def start_server(binp, path):
     lf = open("/tmp/server.log", "w")
     p = subprocess.Popen([binp, "-m", path, "-ngl", "99", "-c", "8192", "--parallel", "1", "--port", str(PORT), "--jinja", "--no-webui"],
-                         stdout=lf, stderr=subprocess.STDOUT)
+                         stdout=lf, stderr=subprocess.STDOUT,
+                         env=dict(os.environ, LD_LIBRARY_PATH="/tmp/llama/bin:" + os.environ.get("LD_LIBRARY_PATH", "")))
     for _ in range(240):
         time.sleep(5)
         if p.poll() is not None:

@@ -1,4 +1,6 @@
-"""llama.cpp built ON the Kaggle GPU machine (T4, CUDA arch 75), so its CUDA libraries match the machine (open item 5, 14 Dec 2026).
+"""(15 Dec) Shared libraries: the static build failed at CMake generate (a static CUDA library target is missing with CUDA 13 on Kaggle),
+then at the link. The .so files ship beside the binaries; the loader sets LD_LIBRARY_PATH to that folder.
+llama.cpp built ON the Kaggle GPU machine (T4, CUDA arch 75), so its CUDA libraries match the machine (open item 5, 14 Dec 2026).
 The earlier CPU-built binary failed on the GPU machine with mismatched CUDA libraries. Saves the build as a tar.gz in the kernel output and
 on the archive (tools/llamacpp/), with the CUDA and driver versions it was built against. Research only, not trading advice."""
 import os, glob, json, subprocess, tarfile, time, hashlib
@@ -13,20 +15,21 @@ info = {"nvidia_smi": sh("nvidia-smi --query-gpu=name,driver_version --format=cs
 W = "/kaggle/working"
 sh("git clone --depth 1 https://github.com/ggml-org/llama.cpp", cwd="/tmp")
 info["commit"] = sh("git rev-parse HEAD", cwd="/tmp/llama.cpp").stdout.strip()
-r = sh("cmake -B build -DGGML_CUDA=ON -DCMAKE_CUDA_ARCHITECTURES=75 -DLLAMA_CURL=OFF -DBUILD_SHARED_LIBS=OFF -DCMAKE_BUILD_TYPE=Release",
+r = sh("cmake -B build -DGGML_CUDA=ON -DCMAKE_CUDA_ARCHITECTURES=75 -DLLAMA_CURL=OFF -DBUILD_SHARED_LIBS=ON -DCMAKE_BUILD_RPATH_USE_ORIGIN=ON -DCMAKE_BUILD_TYPE=Release",
        cwd="/tmp/llama.cpp")
-r = sh("cmake --build build --config Release -j 4 --target llama-server llama-cli llama-bench", cwd="/tmp/llama.cpp")
+r = sh("cmake --build build --config Release -j 2 --target llama-server llama-cli llama-bench", cwd="/tmp/llama.cpp")
 bins = [p for p in glob.glob("/tmp/llama.cpp/build/bin/*") if os.path.isfile(p)]
+libs = [p for p in glob.glob("/tmp/llama.cpp/build/**/*.so*", recursive=True) if os.path.isfile(p) and not p.startswith("/tmp/llama.cpp/build/bin/")]
 ok = any(p.endswith("llama-server") for p in bins)
 info["bins"] = [os.path.basename(p) for p in bins]
 if ok:
-    test = sh("/tmp/llama.cpp/build/bin/llama-server --version; /tmp/llama.cpp/build/bin/llama-bench --list-devices || true")
+    test = sh("LD_LIBRARY_PATH=/tmp/llama.cpp/build/bin:/tmp/llama.cpp/build/ggml/src:/tmp/llama.cpp/build/src /tmp/llama.cpp/build/bin/llama-server --version; /tmp/llama.cpp/build/bin/llama-bench --list-devices || true")
     info["runs_here"] = test.returncode == 0
     info["devices"] = (test.stdout + test.stderr)[-600:]
     name = "llamacpp_cuda75_%s.tar.gz" % info["commit"][:8]
     out = os.path.join(W, name)
     with tarfile.open(out, "w:gz") as t:
-        for p in bins:
+        for p in bins + libs:
             t.add(p, arcname="bin/" + os.path.basename(p))
         t.add("/tmp/llama.cpp/LICENSE", arcname="LICENSE")
     info["file"], info["sha256"] = name, hashlib.sha256(open(out, "rb").read()).hexdigest()

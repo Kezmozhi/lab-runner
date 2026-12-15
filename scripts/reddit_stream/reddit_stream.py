@@ -23,6 +23,68 @@ KEY = ["symbol", "t", "source", "id"]
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 
+RAW_COLS = ["kind", "id", "subreddit", "created_utc", "author_h", "title", "text", "score", "num_comments", "captured_utc", "link_id", "parent_id",
+            "permalink", "first_seen_utc", "seen_via", "text_sha"]
+HEX64 = __import__("re").compile(r"^[0-9a-f]{64}$")
+
+
+def ahash(a):
+    """(15 Dec, plan audit) authors only as sha256('reddit:' + name), pseudonymous; never the name"""
+    import hashlib
+    if a is None or (isinstance(a, float) and a != a) or a == "":
+        return None
+    a = str(a)
+    return a if HEX64.match(a) else hashlib.sha256(("reddit:" + a).encode()).hexdigest()
+
+
+def raw_rows(items, seen_utc, via):
+    """every item (no ticker filter): one row per version of its text. score / num_comments only with their capture time"""
+    import hashlib
+    out = []
+    for kind, sub, d in items:
+        isp = kind == "posts"
+        title = (d.get("title") or "") if isp else None
+        text = (d.get("selftext") if isp else d.get("body")) or ""
+        lid = d.get("link_id")
+        link = ("https://www.reddit.com/r/%s/comments/%s/" % (sub, d["id"])) if isp else \
+            ("https://www.reddit.com/r/%s/comments/%s/_/%s/" % (sub, str(lid or "").replace("t3_", ""), d["id"]))
+        sc = d.get("score") if seen_utc else None
+        nc = d.get("num_comments") if (seen_utc and isp) else None
+        out.append({"kind": "post" if isp else "comment", "id": str(d["id"]), "subreddit": sub, "created_utc": int(d["created_utc"]),
+                    "author_h": ahash(d.get("author")), "title": title, "text": text,
+                    "score": None if sc is None or sc != sc else int(sc), "num_comments": None if nc is None or nc != nc else int(nc),
+                    "captured_utc": seen_utc if seen_utc and (sc is not None or nc is not None) else None,
+                    "link_id": None if isp else lid, "parent_id": None if isp else d.get("parent_id"), "permalink": link,
+                    "first_seen_utc": seen_utc, "seen_via": d.get("_via") or via,
+                    "text_sha": hashlib.sha256(((title or "") + "\x00" + text).encode()).hexdigest()[:16]})
+    return out
+
+
+def merge_raw(api, tok, raw, existing):
+    """social_stream/reddit_raw/<UTC day of created_utc>.parquet: a version (kind, id, text_sha) already stored is kept as it is (never overwritten);
+    a changed text is a new row with its own first_seen_utc. -> {path: (op, new, total, per_kind_new)}"""
+    import pandas as pd
+    from huggingface_hub import hf_hub_download, CommitOperationAdd
+    by, ops = {}, {}
+    for r in raw:
+        by.setdefault(day_of(r["created_utc"]), []).append(r)
+    for day, rs in sorted(by.items()):
+        path = "social_stream/reddit_raw/%s.parquet" % day
+        new = pd.DataFrame(rs, columns=RAW_COLS)
+        old = pd.read_parquet(hf_hub_download(ARCHIVE, path, repo_type="dataset", token=tok)) if path in existing else None
+        n0 = 0 if old is None else len(old)
+        df = new if old is None else pd.concat([old, new], ignore_index=True)
+        df = df.drop_duplicates(subset=["kind", "id", "text_sha"], keep="first")
+        if len(df) == n0:
+            continue
+        added = df.iloc[n0:]
+        df = df.sort_values(["created_utc", "kind", "id"]).reset_index(drop=True)
+        b = io.BytesIO()
+        df.to_parquet(b, index=False)
+        ops[day] = (CommitOperationAdd(path, b.getvalue()), len(added), len(df), added["kind"].value_counts().to_dict())
+    return ops
+
+
 def day_of(t):
     return dt.datetime.fromtimestamp(int(t), dt.timezone.utc).strftime("%Y-%m-%d")
 
@@ -82,11 +144,16 @@ def merge_days(api, tok, rows, log):
     for day, rs in sorted(by.items()):
         path = "social_stream/reddit/%s.parquet" % day
         new = pd.DataFrame(rs)
+        new["author"] = new["author"].map(ahash)
         old = pd.read_parquet(hf_hub_download(ARCHIVE, path, repo_type="dataset", token=tok)) if path in existing else None
+        hashed_old = False
+        if old is not None and "author" in old and old["author"].map(lambda a: a is not None and not (isinstance(a, str) and HEX64.match(a))).any():
+            old["author"] = old["author"].map(ahash)       # (plan audit) no raw usernames in files this job writes
+            hashed_old = True
         n0 = 0 if old is None else len(old)
         df = new if old is None else pd.concat([old, new], ignore_index=True)
         df = df.drop_duplicates(subset=KEY, keep="first")          # a row already in the archive is kept as it is
-        if len(df) == n0:
+        if len(df) == n0 and not hashed_old:
             continue
         df["t_utc"] = pd.to_datetime(df["t"], unit="s", utc=True).dt.strftime("%Y-%m-%dT%H:%M:%SZ")
         df = df.sort_values(["t", "symbol", "id"]).reset_index(drop=True)
@@ -114,6 +181,8 @@ def live(args, api, tok, src, cfg, uni_path, log):
         st = json.load(open(hf_hub_download(ARCHIVE, STATE, repo_type="dataset", token=tok)))
     except Exception:
         st = {"parts": {}, "threads": {}}
+    if args.reset:
+        st["parts"] = {}                                              # re-read every part from --start (rows already stored are kept, not doubled)
     now = int(time.time())
     start = int(dt.datetime.fromisoformat(args.start).replace(tzinfo=dt.timezone.utc).timestamp()) if args.start else now - 3600
     subs = [s["name"] for s in cfg["reddit"]["subreddits"]]
@@ -200,6 +269,9 @@ def intake_items(api, tok, d0, d1, log):
                 d.update(title=r.get("title") or "", selftext=r.get("text") or "", link_flair_text=r.get("flair"))
             else:
                 d.update(body=r.get("text") or "", link_id=r.get("link_id"), parent_id=r.get("parent_id"))
+            d["_via"] = "daily_intake:" + f.split("/")[2]
+            if kind == "posts":
+                d["num_comments"] = None                               # no capture time in the intake: not kept
             items.append((kind, r["subreddit"], d))
     log("backfill: intake files %d, items %d in %s..%s" % (len(files), len(items), d0, d1))
     return items
@@ -212,6 +284,7 @@ def main(argv=None):
     ap.add_argument("--from", dest="d0")
     ap.add_argument("--to", dest="d1")
     ap.add_argument("--start", default="", help="live: where a part with no state starts (ISO UTC); default an hour back")
+    ap.add_argument("--reset", action="store_true")
     ap.add_argument("--budget-s", type=int, default=480)
     ap.add_argument("--pause", type=float, default=1.5)
     a = ap.parse_args(argv)
@@ -236,7 +309,12 @@ def main(argv=None):
     ops = merge_days(api, tok, rows, log)
     for day, (_, n_new, n_tot) in sorted(ops.items()):
         log("day %s: rows with a ticker in this run %d, new %d, total in file %d" % (day, sum(1 for r in rows if day_of(r["t"]) == day), n_new, n_tot))
-    commit = [o for o, _, _ in ops.values()]
+    seen = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ") if a.mode == "live" else None
+    existing = set(api.list_repo_files(ARCHIVE, repo_type="dataset"))
+    rops = merge_raw(api, tok, raw_rows(items, seen, "arctic_shift_runner"), existing)
+    for day, (_, n_new, n_tot, per) in sorted(rops.items()):
+        log("raw %s: new versions %d (post %d, comment %d), total in file %d" % (day, n_new, per.get("post", 0), per.get("comment", 0), n_tot))
+    commit = [o for o, _, _ in ops.values()] + [v[0] for v in rops.values()]
     if st is not None:
         th = {**threads, **new}
         cut = int(time.time()) - 3 * 86400
@@ -245,7 +323,7 @@ def main(argv=None):
         commit.append(CommitOperationAdd(STATE, json.dumps(st, separators=(",", ":")).encode()))
     if commit:
         api.create_commit(ARCHIVE, repo_type="dataset", operations=commit,
-                          commit_message="Social stream Reddit (runner, %s): %d rows in %d days (research only, not trading advice)" % (a.mode, sum(v[1] for v in ops.values()), len(ops)))
+                          commit_message="Social stream Reddit (runner, %s): %d ticker rows in %d days, %d raw items in %d days (research only, not trading advice)" % (a.mode, sum(v[1] for v in ops.values()), len(ops), sum(v[1] for v in rops.values()), len(rops)))
     log("done: rows %d, days written %d" % (len(rows), len(ops)))
 
 

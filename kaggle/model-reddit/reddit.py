@@ -7,7 +7,7 @@ stops unless the items' SHA-256 and a labels SHA-256 are already in the public L
 never read here. Per model: units/<model>.json (raw output, parsed answer, verbatim-quote check, seconds per item, 2 decimals); at the end
 units/run.json. Prints counts only and one line REDDIT_BAKEOFF_RESULT {...}.
 """
-import os, re, glob, json, time, shutil, hashlib, tarfile, subprocess, urllib.request
+import os, re, glob, json, time, shutil, hashlib, tarfile, subprocess, urllib.request, urllib.error
 
 T0 = time.time()
 REPO, RT = "Kemo2026/microcap-research-archive", "dataset"
@@ -28,9 +28,14 @@ CLAIMS = ["none", "fda_or_trial", "merger_or_buyout", "contract_or_partnership",
           "offering_or_dilution", "reverse_split", "earnings", "other"]
 SCHEMA = {"type": "object", "additionalProperties": False,
           "required": ["about_company", "stance", "claim", "hype", "coordination", "sarcasm", "rumor", "quote"],
-          "properties": {"about_company": {"enum": ["yes", "no"]}, "stance": {"enum": ["bullish", "bearish", "neutral", "unclear"]},
-                         "claim": {"enum": CLAIMS}, "hype": {"enum": ["yes", "no"]}, "coordination": {"enum": ["yes", "no"]},
-                         "sarcasm": {"enum": ["yes", "no"]}, "rumor": {"enum": ["yes", "no"]}, "quote": {"type": "string", "maxLength": 300}}}
+          "properties": {"about_company": {"type": "string", "enum": ["yes", "no"]},
+                         "stance": {"type": "string", "enum": ["bullish", "bearish", "neutral", "unclear"]},
+                         "claim": {"type": "string", "enum": CLAIMS}, "hype": {"type": "string", "enum": ["yes", "no"]},
+                         "coordination": {"type": "string", "enum": ["yes", "no"]}, "sarcasm": {"type": "string", "enum": ["yes", "no"]},
+                         "rumor": {"type": "string", "enum": ["yes", "no"]}, "quote": {"type": "string", "maxLength": 300}}}
+RF = [{"type": "json_schema", "json_schema": {"name": "reddit_item", "strict": True, "schema": SCHEMA}},      # OpenAI wrapper form
+      {"type": "json_schema", "schema": SCHEMA}, {"type": "json_object", "schema": SCHEMA}]                 # llama.cpp's own forms (fallbacks)
+RF_USE = [0]
 
 # The exact instruction text (the same text both labellers got; the 4 worked examples are made up), read from this public repo and
 # checked against the SHA-256 in the LOCK file.
@@ -111,14 +116,22 @@ def user_msg(it):
 
 
 def ask(it, extra):
-    body = {"messages": [{"role": "system", "content": SYSTEM}, {"role": "user", "content": user_msg(it)}], "temperature": 0,
-            "max_tokens": 400, "response_format": {"type": "json_schema", "json_schema": {"name": "reddit_item", "strict": True, "schema": SCHEMA}},
-            **extra}
-    req = urllib.request.Request(f"http://127.0.0.1:{PORT}/v1/chat/completions", data=json.dumps(body).encode(),
-                                 headers={"Content-Type": "application/json"})
-    with urllib.request.urlopen(req, timeout=300) as r:
-        m = json.loads(r.read())["choices"][0]["message"]
-    return m.get("content") or "", bool(m.get("reasoning_content"))
+    """one item; the schema form that the server accepts is found once (HTTP 400 moves to the next form) and then kept"""
+    while True:
+        body = {"messages": [{"role": "system", "content": SYSTEM}, {"role": "user", "content": user_msg(it)}], "temperature": 0,
+                "max_tokens": 400, "response_format": RF[RF_USE[0]], **extra}
+        req = urllib.request.Request(f"http://127.0.0.1:{PORT}/v1/chat/completions", data=json.dumps(body).encode(),
+                                     headers={"Content-Type": "application/json"})
+        try:
+            with urllib.request.urlopen(req, timeout=300) as r:
+                m = json.loads(r.read())["choices"][0]["message"]
+            return m.get("content") or "", bool(m.get("reasoning_content"))
+        except urllib.error.HTTPError as e:
+            if e.code == 400 and RF_USE[0] + 1 < len(RF):
+                RF_USE[0] += 1
+                log("response_format form", RF_USE[0], "(HTTP 400 on the form before)")
+                continue
+            raise
 
 
 def model_dir():
@@ -203,7 +216,7 @@ def main():
     summ = {k: {"parsed": sum(r["ans"] is not None for r in v), "invented_quotes": sum(r["quote_invented"] for r in v),
                 "sec_per_item": round(sum(r["sec"] for r in v) / len(v), 2)} for k, v in runs.items()}
     print("REDDIT_BAKEOFF_RESULT " + json.dumps({"finished": len(runs) == len(MODELS), "status": status, "summary": summ,
-                                                  "minutes": round((time.time() - T0) / 60, 1)}), flush=True)
+                                                  "response_format_form": RF_USE[0], "minutes": round((time.time() - T0) / 60, 1)}), flush=True)
 
 
 try:

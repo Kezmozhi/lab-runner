@@ -17,8 +17,6 @@ OUT = "studies/reddit_bakeoff_2026-12-15/"
 LAB = "Kemo-Stock/microcap-signal-lab-data"
 XFER = "xfer/reddit-bakeoff-2026-12-15"
 SEED = 20261215
-FIELDS = ["about_company", "stance", "claim", "hype", "coordination", "sarcasm", "rumor"]
-REPORT_BAR = {"rumor": 0.85}   # reported against 85%, decides nothing this round
 BAR = {"about_company": 0.85, "hype": 0.85, "coordination": 0.85, "stance": 0.75}
 LOCK_URL = "https://raw.githubusercontent.com/Kezmozhi/lab-runner/main/docs/reddit_bakeoff_2026-12-15_LOCK.md"
 
@@ -217,95 +215,137 @@ def wilson(k, n, z=1.96):
     return [round(c - h, 4), round(c + h, 4)]
 
 
-def acc(pairs):
+def acc(pairs, yesno=False):
+    """pairs = (answer, reference). Exact agreement with a Wilson 95% interval; for yes/no fields also the reference 'yes' count,
+    how many of them the answer found, and how many 'yes' the answer gave (the base rates are low, so agreement alone says little)."""
     k, n = sum(x == y for x, y in pairs), len(pairs)
     r = {"n": n, "agree": k, "rate": round(k / n, 4) if n else None, "ci95": wilson(k, n)}
-    if any(y == "yes" for _, y in pairs):      # yes/no fields: how many reference "yes" were found (base rates are low)
+    if yesno:
         r["ref_yes"] = sum(y == "yes" for _, y in pairs); r["yes_found"] = sum(x == y == "yes" for x, y in pairs)
-        r["pred_yes"] = sum(x == "yes" for x, _ in pairs)
+        r["answer_yes"] = sum(x == "yes" for x, _ in pairs)
     return r
+
+
+def norm(s):
+    return re.sub(r"\s+", " ", s or "").strip().lower()
+
+
+SCORED = ["about_company", "stance", "claim", "hype", "coordination", "sarcasm"]     # rumor: no positives in this set, see below
+YESNO = {"about_company", "hype", "coordination", "sarcasm"}
 
 
 def score(a):
     lock = urllib.request.urlopen(LOCK_URL, timeout=60).read().decode()
     items_b = hf_get(OUT + "inputs/items_240.json")
+    assert sha(items_b) in lock, "items SHA-256 not in the LOCK file"
     items = json.loads(items_b)
-    lab = {}
+    IT = {it["item_id"]: it for it in items}
+    lab, shas = {}, {"items_240.json": sha(items_b)}
     for name in ("labels_claude.json", "labels_second.json"):
         try:
             b = hf_get(OUT + "inputs/" + name)
         except Exception:
             continue
         assert sha(b) in lock, name + " SHA-256 not in the LOCK file"
-        lab[name.split("_")[1].split(".")[0]] = json.loads(b)
-    assert sha(items_b) in lock, "items SHA-256 not in the LOCK file"
-    runs = json.loads(hf_get(OUT + "units/run.json"))
+        lab[name.split("_")[1].split(".")[0]] = json.loads(b); shas[name] = sha(b)
+    runs = json.loads(hf_get(OUT + "units/run.json"))["models"]
     ids = [it["item_id"] for it in items]
-    main_ids = [it["item_id"] for it in items if it["stratum"] == "main"]
-    amb_ids = [it["item_id"] for it in items if it["stratum"] == "ambiguous"]
-    C, S = lab.get("claude", {}), lab.get("second")
-    out = {"n_items": len(items), "n_main": len(main_ids), "n_ambiguous": len(amb_ids), "labellers": sorted(lab),
-           "bar": BAR, "note": "agreement with labels, not ground truth; consensus = both labellers give the same value for that field; "
-                               "the pass bar is read on the 200 main items' consensus items; ci95 = Wilson; inference only, no training on Reddit text"}
+    strata = {"main": [i for i in ids if IT[i]["stratum"] == "main"], "ambiguous": [i for i in ids if IT[i]["stratum"] == "ambiguous"]}
+    C, S = lab["claude"], lab.get("second")
+    cons = {f: {i for i in ids if S and C[i][f] == S[i][f]} for f in SCORED + ["rumor"]}
+    out = {"n_items": len(items), "n_main": len(strata["main"]), "n_ambiguous": len(strata["ambiguous"]), "labellers": sorted(lab),
+           "sha256": shas, "bar": BAR,
+           "note": ("agreement with labels, not ground truth. consensus = the items where both labellers give the same value for that field; "
+                    "the pass bar is read on the 200 main items' consensus items. ci95 = Wilson 95% interval (avg4: bootstrap over the main "
+                    "items, 2000 draws, seed 20261215). An answer that is not valid JSON counts as wrong in every field. yes/no fields carry "
+                    "ref_yes / yes_found / answer_yes because positives are rare. Inference only: no model was trained on Reddit text.")}
     if S:
-        out["labeller_agreement"] = {f: acc([(C[i][f], S[i][f]) for i in main_ids]) for f in FIELDS}
-        out["labeller_agreement_ambiguous_about"] = acc([(C[i]["about_company"], S[i]["about_company"]) for i in amb_ids])
+        out["labeller_agreement"] = {st: {f: acc([(C[i][f], S[i][f]) for i in L], f in YESNO) for f in SCORED} for st, L in strata.items()}
+    out["rumor_positives"] = {w: sum(L[i]["rumor"] == "yes" for i in ids) for w, L in lab.items()}
+    rumor_ok = all(v > 0 for v in out["rumor_positives"].values())
     models = {}
     rng = random.Random(SEED)
-    boot_idx = [[rng.randrange(len(main_ids)) for _ in main_ids] for _ in range(2000)]
-    for key, rows in runs["models"].items():
+    M = strata["main"]
+    boot_idx = [[rng.randrange(len(M)) for _ in M] for _ in range(2000)]
+    A = {}
+    for key, rows in sorted(runs.items()):
         R = {r["item_id"]: r for r in rows}
-        m = {"sec_per_item": round(sum(R[i]["sec"] for i in ids) / len(ids), 2), "parsed": sum(R[i]["ans"] is not None for i in ids),
-             "invented_quotes": sum(R[i]["quote_invented"] for i in ids), "invented_quotes_main": sum(R[i]["quote_invented"] for i in main_ids)}
-        for who, L in (("claude", C), ("second", S)):
-            if L:
-                m["vs_" + who] = {f: acc([((R[i]["ans"] or {}).get(f), L[i][f]) for i in main_ids]) for f in FIELDS}
-                m["vs_" + who + "_ambiguous_about"] = acc([((R[i]["ans"] or {}).get("about_company"), L[i]["about_company"]) for i in amb_ids])
+        ans = {i: (R[i]["ans"] if isinstance(R[i].get("ans"), dict) else {}) for i in ids}
+        A[key] = ans
+        secs = sorted(R[i]["sec"] for i in ids)
+        q = {i: (ans[i].get("quote") or "") for i in ids}
+        nonempty = [i for i in ids if q[i]]
+        exact = [i for i in nonempty if q[i] in IT[i]["text"]]
+        loose = [i for i in nonempty if norm(q[i]) in norm(IT[i]["text"])]
+        invented = [i for i in nonempty if i not in loose]
+        m = {"n": len(ids), "invalid_json": sum(not ans[i] for i in ids), "invalid_json_rate": round(sum(not ans[i] for i in ids) / len(ids), 4),
+             "request_errors": sum(bool(R[i].get("error")) for i in ids), "reasoning_seen": sum(bool(R[i].get("reasoning_seen")) for i in ids),
+             "sec_per_item_mean": round(sum(secs) / len(secs), 2), "sec_per_item_median": round(secs[len(secs) // 2], 2),
+             "sec_per_item_p95": round(secs[int(len(secs) * 0.95) - 1], 2), "sec_total": round(sum(secs), 2),
+             "quotes": {"non_empty": len(nonempty), "verbatim_exact": len(exact), "verbatim_after_space_case_normalising": len(loose),
+                        "verbatim_exact_rate": round(len(exact) / len(nonempty), 4) if nonempty else None,
+                        "invented": len(invented), "invented_strict_not_exact": len(nonempty) - len(exact),
+                        "invented_but_in_parent_context": sum(norm(q[i]) in norm(IT[i]["parent_context"]) for i in invented),
+                        "over_25_words": sum(len(q[i].split()) > 25 for i in nonempty),
+                        "quote_given_with_neutral_or_unclear": sum(ans[i].get("stance") in ("neutral", "unclear") for i in nonempty),
+                        "no_quote_with_bullish_or_bearish": sum(ans[i].get("stance") in ("bullish", "bearish") and not q[i] for i in ids)}}
+        for st, L in strata.items():
+            blk = {"vs_claude": {f: acc([(ans[i].get(f), C[i][f]) for i in L], f in YESNO) for f in SCORED}}
+            if S:
+                blk["vs_second"] = {f: acc([(ans[i].get(f), S[i][f]) for i in L], f in YESNO) for f in SCORED}
+                blk["consensus"] = {f: acc([(ans[i].get(f), C[i][f]) for i in L if i in cons[f]], f in YESNO) for f in SCORED}
+            m[st] = blk
+        m["rumor"] = {"scorable": rumor_ok, "reason": None if rumor_ok else "no labeller marked any rumor item in the 240: only false positives can be counted",
+                      "answer_yes_main": sum(ans[i].get("rumor") == "yes" for i in strata["main"]),
+                      "answer_yes_ambiguous": sum(ans[i].get("rumor") == "yes" for i in strata["ambiguous"]),
+                      "false_positives_where_both_labellers_say_no": sum(ans[i].get("rumor") == "yes" for i in ids if all(L[i]["rumor"] == "no" for L in lab.values())),
+                      "decides": False}
         if S:
-            cons = {f: [i for i in main_ids if C[i][f] == S[i][f]] for f in FIELDS}
-            m["consensus"] = {f: acc([((R[i]["ans"] or {}).get(f), C[i][f]) for i in cons[f]]) for f in FIELDS}
-            ca = [i for i in amb_ids if C[i]["about_company"] == S[i]["about_company"]]
-            m["consensus_ambiguous_about"] = acc([((R[i]["ans"] or {}).get("about_company"), C[i]["about_company"]) for i in ca])
-            ref, basis = m["consensus"], "consensus"
-            hit = {f: {i: (R[i]["ans"] or {}).get(f) == C[i][f] for i in cons[f]} for f in BAR}
+            ref, basis = m["main"]["consensus"], "consensus (main 200)"
+            hit = {f: {i: ans[i].get(f) == C[i][f] for i in M if i in cons[f]} for f in BAR}
         else:
-            ref, basis = m["vs_claude"], "claude_only (second labels absent)"
-            hit = {f: {i: (R[i]["ans"] or {}).get(f) == C[i][f] for i in main_ids} for f in BAR}
-        m["bar_basis"] = basis
-        m["passes"] = {f: ref[f]["rate"] is not None and ref[f]["rate"] >= BAR[f] for f in BAR}
-        m["pass_all"] = all(m["passes"].values())
-        m["rumor_reported_bar"] = {"rate": ref["rumor"]["rate"], "meets_85": ref["rumor"]["rate"] is not None and ref["rumor"]["rate"] >= 0.85,
-                                   "decides": False}
-        m["avg4"] = round(sum(ref[f]["rate"] for f in BAR) / 4, 4)
+            ref, basis = m["main"]["vs_claude"], "claude only (second labels absent)"
+            hit = {f: {i: ans[i].get(f) == C[i][f] for i in M} for f in BAR}
         bs = []
         for idx in boot_idx:
-            pick = [main_ids[j] for j in idx]
             v = []
             for f in BAR:
-                h = [hit[f][i] for i in pick if i in hit[f]]
+                h = [hit[f][M[j]] for j in idx if M[j] in hit[f]]
                 v.append(sum(h) / len(h) if h else 0)
             bs.append(sum(v) / 4)
         bs.sort()
-        m["avg4_ci95"] = [round(bs[49], 4), round(bs[1949], 4)]
+        m["bar"] = {"basis": basis, "passes": {f: ref[f]["rate"] is not None and ref[f]["rate"] >= BAR[f] for f in BAR},
+                    "avg4": round(sum(ref[f]["rate"] for f in BAR) / 4, 4), "avg4_ci95": [round(bs[49], 4), round(bs[1949], 4)]}
+        m["bar"]["pass_all"] = all(m["bar"]["passes"].values())
         models[key] = m
     out["models"] = models
-    keys = sorted(runs["models"])
+    keys = sorted(A)
     if len(keys) == 2:
-        A, B = ({r["item_id"]: r["ans"] or {} for r in runs["models"][k]} for k in keys)
-        out["model_agreement"] = {f: acc([(A[i].get(f), B[i].get(f)) for i in main_ids]) for f in FIELDS}
-    passing = [k for k in models if models[k]["pass_all"]]
+        X, Y = A[keys[0]], A[keys[1]]
+        out["model_agreement"] = {st: {f: acc([(X[i].get(f), Y[i].get(f)) for i in L]) for f in SCORED + ["rumor"]} for st, L in strata.items()}
+        # the "both models agree" reading: on the main items where the two models give the same value, how often that value is the reference
+        both = {}
+        for f in SCORED:
+            same = [i for i in M if X[i].get(f) is not None and X[i].get(f) == Y[i].get(f)]
+            both[f] = {"both_agree_n": len(same), "vs_claude": acc([(X[i][f], C[i][f]) for i in same], f in YESNO)}
+            if S:
+                both[f]["vs_second"] = acc([(X[i][f], S[i][f]) for i in same], f in YESNO)
+                both[f]["consensus"] = acc([(X[i][f], C[i][f]) for i in same if i in cons[f]], f in YESNO)
+        out["when_both_models_agree_main"] = both
+    passing = [k for k in models if models[k]["bar"]["pass_all"]]
     if not passing:
-        verdict = "neither"
+        out["verdict"], out["tie_set"] = "neither", []
     else:
-        best = max(passing, key=lambda k: models[k]["avg4"])
-        ties = [k for k in passing if models[best]["avg4_ci95"][0] <= models[k]["avg4"]]
-        verdict = min(ties, key=lambda k: models[k]["sec_per_item"])
-        out["tie_set"] = ties
-    out["verdict"] = verdict
+        best = max(passing, key=lambda k: models[k]["bar"]["avg4"])
+        ties = sorted(k for k in passing if models[best]["bar"]["avg4_ci95"][0] <= models[k]["bar"]["avg4"])
+        out["verdict"], out["tie_set"], out["best_avg4"] = min(ties, key=lambda k: models[k]["sec_per_item_mean"]), ties, best
     body = json.dumps(out, indent=1, sort_keys=True).encode()
     hf_put({"summary.json": body}, "reddit bake-off: summary")
     xfer_put("summary.json", body)
-    log("SCORED models %d labellers %d" % (len(models), len(lab)))
+    # answers without the raw text, for an independent recompute (private transfer branch only)
+    xfer_put("answers.json", json.dumps({k: {i: {"ans": A[k][i], "sec": next(r["sec"] for r in runs[k] if r["item_id"] == i)} for i in ids} for k in keys},
+                                         ensure_ascii=False).encode())
+    log("SCORED models %d labellers %d items %d" % (len(models), len(lab), len(ids)))
 
 
 if __name__ == "__main__":

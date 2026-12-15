@@ -17,7 +17,8 @@ OUT = "studies/reddit_bakeoff_2026-12-15/"
 LAB = "Kemo-Stock/microcap-signal-lab-data"
 XFER = "xfer/reddit-bakeoff-2026-12-15"
 SEED = 20261215
-FIELDS = ["about_company", "stance", "claim", "hype", "coordination", "sarcasm"]
+FIELDS = ["about_company", "stance", "claim", "hype", "coordination", "sarcasm", "rumor"]
+REPORT_BAR = {"rumor": 0.85}   # reported against 85%, decides nothing this round
 BAR = {"about_company": 0.85, "hype": 0.85, "coordination": 0.85, "stance": 0.75}
 LOCK_URL = "https://raw.githubusercontent.com/Kezmozhi/lab-runner/main/docs/reddit_bakeoff_2026-12-15_LOCK.md"
 
@@ -218,7 +219,11 @@ def wilson(k, n, z=1.96):
 
 def acc(pairs):
     k, n = sum(x == y for x, y in pairs), len(pairs)
-    return {"n": n, "agree": k, "rate": round(k / n, 4) if n else None, "ci95": wilson(k, n)}
+    r = {"n": n, "agree": k, "rate": round(k / n, 4) if n else None, "ci95": wilson(k, n)}
+    if any(y == "yes" for _, y in pairs):      # yes/no fields: how many reference "yes" were found (base rates are low)
+        r["ref_yes"] = sum(y == "yes" for _, y in pairs); r["yes_found"] = sum(x == y == "yes" for x, y in pairs)
+        r["pred_yes"] = sum(x == "yes" for x, _ in pairs)
+    return r
 
 
 def score(a):
@@ -269,6 +274,8 @@ def score(a):
         m["bar_basis"] = basis
         m["passes"] = {f: ref[f]["rate"] is not None and ref[f]["rate"] >= BAR[f] for f in BAR}
         m["pass_all"] = all(m["passes"].values())
+        m["rumor_reported_bar"] = {"rate": ref["rumor"]["rate"], "meets_85": ref["rumor"]["rate"] is not None and ref["rumor"]["rate"] >= 0.85,
+                                   "decides": False}
         m["avg4"] = round(sum(ref[f]["rate"] for f in BAR) / 4, 4)
         bs = []
         for idx in boot_idx:

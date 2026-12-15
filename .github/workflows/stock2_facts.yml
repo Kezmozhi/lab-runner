@@ -10,6 +10,8 @@ on:
   workflow_run:
     workflows: ["Spike Radar weekly inputs (runner)"]      # weekly, right after the inputs refresh (Saturday)
     types: [completed]
+  push:
+    branches: [tmp/stock2-dryrun-1215]                       # TEMPORARY dry-run branch only (no upload); never merged
   workflow_dispatch:
     inputs:
       upload: { description: "upload to the data store (latest/stock2/)", type: boolean, required: false, default: true }
@@ -25,8 +27,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 75
     env:
-      CODE_REF: ${{ inputs.code_ref || 'live' }}
-      DO_UPLOAD: ${{ github.event_name == 'workflow_run' && 'true' || (inputs.upload && 'true' || 'false') }}
+      CODE_REF: feat/stock2-facts
+      DO_UPLOAD: "false"
       LIMIT: ${{ inputs.limit || '' }}
     steps:
       - uses: actions/checkout@v4

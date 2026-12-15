@@ -27,10 +27,10 @@ MODELS = [
 CLAIMS = ["none", "fda_or_trial", "merger_or_buyout", "contract_or_partnership", "press_release_coming", "short_squeeze",
           "offering_or_dilution", "reverse_split", "earnings", "other"]
 SCHEMA = {"type": "object", "additionalProperties": False,
-          "required": ["about_company", "stance", "claim", "hype", "coordination", "sarcasm", "quote"],
+          "required": ["about_company", "stance", "claim", "hype", "coordination", "sarcasm", "rumor", "quote"],
           "properties": {"about_company": {"enum": ["yes", "no"]}, "stance": {"enum": ["bullish", "bearish", "neutral", "unclear"]},
                          "claim": {"enum": CLAIMS}, "hype": {"enum": ["yes", "no"]}, "coordination": {"enum": ["yes", "no"]},
-                         "sarcasm": {"enum": ["yes", "no"]}, "quote": {"type": "string", "maxLength": 300}}}
+                         "sarcasm": {"enum": ["yes", "no"]}, "rumor": {"enum": ["yes", "no"]}, "quote": {"type": "string", "maxLength": 300}}}
 
 # The exact instruction text (the same text both labellers got; the 4 worked examples are made up), read from this public repo and
 # checked against the SHA-256 in the LOCK file.

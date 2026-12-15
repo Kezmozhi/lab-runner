@@ -1,0 +1,83 @@
+name: XT2 wiring columns check (A93E4-19, inputs only, one Kaggle run)
+# Amendment 93 erratum 4, A93E4-19: one inputs-only Kaggle run of the archive wiring (lab code/lab/a93/wiring_columns_check.py). The lab code is packed
+# from the given lab branch into the kernel (scripts/xt2_wiring_kernel.py); the kernel gets no GitHub token. "push" starts the kernel; "collect" reads its
+# status and, once complete, commits the two counts files to docs/xt2_wiring_columns_check/ on the same lab branch (never a permanent branch; never over
+# an existing check: "a run that wrote a failed check may not be replaced by another run"). This public log prints counts and check marks only, never a
+# data row or a key. Research only, not trading advice.
+on:
+  workflow_dispatch:
+    inputs:
+      lab_branch: { description: "lab branch holding code/lab/a93/wiring_columns_check.py (not a permanent branch)", required: true }
+      action: { description: "push or collect", required: true, default: collect }
+permissions:
+  contents: read
+concurrency:
+  group: xt2-wiring-check
+  cancel-in-progress: false
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      KAGGLE_USERNAME: ${{ secrets.KAGGLE_USERNAME }}
+      KAGGLE_KEY: ${{ secrets.KAGGLE_KEY }}
+      KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
+      SLUG: kareemelsheikh2026/xt2-wiring-columns-check
+      BR: ${{ inputs.lab_branch }}
+      ACT: ${{ inputs.action }}
+    steps:
+      - name: Refuse a permanent lab branch
+        run: |
+          case "$BR" in main|live|checkpoint1|supervision|news-state|radar-data|a72-prefetch|"") echo "::error::refused: '$BR' is a permanent branch"; exit 1;; esac
+          case "$ACT" in push|collect) ;; *) echo "::error::action must be push or collect"; exit 1;; esac
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: Kemo-Stock/microcap-signal-lab-data
+          ref: ${{ inputs.lab_branch }}
+          token: ${{ secrets.LAB_REPO_TOKEN }}
+          path: lab
+          fetch-depth: 1
+      - run: pip install --quiet --upgrade kaggle
+      - name: Push the kernel (only when it is not running and no check is on the branch)
+        if: inputs.action == 'push'
+        run: |
+          [ -e lab/docs/xt2_wiring_columns_check/xt2_wiring_columns_check.json ] && { echo "a wiring check is already on $BR: not run again"; exit 0; }
+          st=$(kaggle kernels status "$SLUG" 2>&1 | tail -1 | sed 's/[A-Za-z0-9_-]\{30,\}/[masked]/g'); echo "status: $st"
+          case "$st" in *RUNNING*|*QUEUED*|*running*|*queued*) echo "running: not pushed"; exit 0;; esac
+          python3 scripts/xt2_wiring_kernel.py build lab "$RUNNER_TEMP/k"
+          kaggle kernels push -p "$RUNNER_TEMP/k" 2>&1 | sed 's/[A-Za-z0-9_-]\{30,\}/[masked]/g' | tail -3
+      - name: Collect (status; once complete, the result line and the counts files)
+        if: inputs.action == 'collect'
+        env:
+          LAB_REPO_TOKEN: ${{ secrets.LAB_REPO_TOKEN }}
+        run: |
+          st=$(kaggle kernels status "$SLUG" 2>&1 | tail -1 | sed 's/[A-Za-z0-9_-]\{30,\}/[masked]/g'); echo "status: $st"
+          case "$st" in *COMPLETE*|*complete*|*ERROR*|*error*|*CANCEL*|*cancel*) ;; *) echo "not finished"; exit 0;; esac
+          mkdir -p out && kaggle kernels output "$SLUG" -p out >/dev/null 2>&1 || true
+          ls out out/out 2>/dev/null | head
+          # the tagged result line (check marks, the file's SHA-256, Day key counts) and error lines only
+          cat out/*.log 2>/dev/null | python3 -c "
+          import sys, json
+          for line in sys.stdin:
+              try: d = json.loads(line) if line.lstrip().startswith(('{', '[')) else None
+              except Exception: d = None
+              items = d if isinstance(d, list) else [d] if d else [{'data': line}]
+              for x in items:
+                  t = str(x.get('data', '')) if isinstance(x, dict) else ''
+                  if any(k in t for k in ('XT2_WIRING_RESULT', 'Error', 'Traceback', 'MissingInput', 'GateStop', 'OutcomeReadBlocked')):
+                      print(t.rstrip()[:600])
+          " | tail -30
+          J=$(ls out/out/xt2_wiring_columns_check.json out/xt2_wiring_columns_check.json 2>/dev/null | head -1)
+          [ -n "$J" ] || { echo "no counts file written: the run confirms nothing (A93E4-19) and may be repeated"; exit 0; }
+          D=$(dirname "$J")
+          echo "counts file SHA-256: $(sha256sum "$J" | cut -d' ' -f1)"
+          python3 -c "import json;print('checks:', json.load(open('$J'))['checks'])"
+          cd lab
+          [ -e docs/xt2_wiring_columns_check/xt2_wiring_columns_check.json ] && { echo "a wiring check is already on $BR: not replaced"; exit 0; }
+          mkdir -p docs/xt2_wiring_columns_check
+          cp "../$D/xt2_wiring_columns_check.json" "../$D/xt2_wiring_columns_check.md" docs/xt2_wiring_columns_check/
+          git config user.name "lab-bot"; git config user.email "lab-bot@users.noreply.github.com"
+          git add docs/xt2_wiring_columns_check
+          git commit -q -m "A93E4-19: the wiring columns check, counts only (Kaggle $SLUG; inputs only, no outcome read)"
+          git push -q "https://x-access-token:${LAB_REPO_TOKEN}@github.com/Kemo-Stock/microcap-signal-lab-data.git" "HEAD:$BR" && echo "committed to $BR: $(git rev-parse HEAD)"

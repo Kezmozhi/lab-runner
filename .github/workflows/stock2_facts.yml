@@ -60,6 +60,8 @@ jobs:
         timeout-minutes: 60
         env:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          ALPACA_KEY_ID: ${{ secrets.ALPACA_KEY_ID }}        # only for the close on each stock's public-float date (older than the stored bars)
+          ALPACA_SECRET: ${{ secrets.ALPACA_SECRET }}
         run: |
           set -o pipefail
           extra=""
@@ -68,3 +70,21 @@ jobs:
           echo "code ref: $CODE_REF; upload: $DO_UPLOAD"
           test -f lab/data/live/slow_inputs.parquet && echo "slow inputs: present" || echo "slow inputs: missing (CIKs from stock ids only)"
           python live-code/code/live/webapp/stock2_facts.py build --fetch-src --src "$RUNNER_TEMP/src" --live lab/data/live --out "$RUNNER_TEMP/out" $extra
+      - name: SKIL's built row against its 10-Q of 31 Oct 2026 (pass / fail per field)
+        run: |
+          python - <<'PY'
+          import json, os
+          rows = json.load(open(os.path.join(os.environ["RUNNER_TEMP"], "out", "stock2", "S.json")))["rows"]
+          r = rows.get("SKIL")
+          want = {"cash": 75342000, "restricted_cash": 2740000, "assets": 580087000, "liabilities": 829847000, "equity": -249760000,
+                  "revenue_q": 96668000, "net_income_q": -157960000, "ocf_ytd": 2676000, "shares": 9180654, "period_end": "2026-10-31"}
+          if r is None:
+              print("SKIL: not in the built universe")
+          else:
+              ok = {k: r.get(k) == v for k, v in want.items()}
+              for k, v in ok.items():
+                  print(("ok   " if v else "FAIL ") + "SKIL " + k)
+              print("SKIL: %d of %d fields match; avg_close_30 %s, float_shares %s, listing.deficiency_open %s" % (
+                  sum(ok.values()), len(ok), "present" if r.get("avg_close_30") is not None else "null",
+                  "present" if r.get("float_shares") is not None else "null", r["listing"]["deficiency_open"]))
+          PY

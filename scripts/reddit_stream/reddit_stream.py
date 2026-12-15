@@ -36,10 +36,10 @@ def config(src):
 def universe(api, tok, path):
     from huggingface_hub import hf_hub_download
     try:
-        j = json.load(open(hf_hub_download(WEB, "movers_ref.json", repo_type="dataset", token=tok)))
+        j = json.load(open(hf_hub_download(WEB, "latest/movers_ref.json", repo_type="dataset", token=tok)))
         syms = j["sym"]
     except Exception:
-        u = json.load(open(hf_hub_download(WEB, "universe.json", repo_type="dataset", token=tok)))
+        u = json.load(open(hf_hub_download(WEB, "latest/universe.json", repo_type="dataset", token=tok)))
         i = u["cols"].index("sym")
         syms = [r[i] for r in u["rows"]]
     json.dump({"syms": syms}, open(path, "w"))

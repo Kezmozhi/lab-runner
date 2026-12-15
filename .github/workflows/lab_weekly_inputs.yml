@@ -11,7 +11,9 @@ on:
   schedule:
     # Saturday 13:17 UTC = 08:17 New York in winter (EST): after Friday's session and Friday night's list.
     - cron: "17 13 * * 6"
-  workflow_dispatch: {}
+  workflow_dispatch:
+    inputs:
+      reddit_from: { description: "refill the store's Reddit rows from this date (YYYY-MM-DD, archive store only); empty for a normal run", required: false, default: "" }
 permissions:
   contents: read
 concurrency:
@@ -47,7 +49,7 @@ jobs:
           SEC_USER_AGENT: ${{ secrets.SEC_USER_AGENT }}
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
           RADAR_LIVE_DIR: ${{ github.workspace }}/data/live
-        run: python live-code/code/live/refresh_slow_inputs.py refresh
+        run: python live-code/code/live/refresh_slow_inputs.py refresh ${{ inputs.reddit_from && format('--reddit-from {0}', inputs.reddit_from) || '' }}
       - name: Shariah screen (SEC filings; the lab's own AAOIFI-based screen, research only)
         if: success()
         continue-on-error: true

@@ -347,6 +347,38 @@ def base(it, w, ph):
             "model_cutoff": w["model_cutoff"], "in_sample": it["date"] <= w["model_cutoff"]}
 
 
+UNIVERSE_URL = os.environ.get("TAGGER_UNIVERSE_URL", "https://spike-radar-web.myrealydream.workers.dev/data/universe.json")
+
+
+def universe():
+    """The lab's micro and nano cap universe (tickers and CIKs) from the public site file; None when it cannot be read."""
+    try:
+        d = json.load(urllib.request.urlopen(urllib.request.Request(UNIVERSE_URL, headers={"User-Agent": "lab-tagger"}), timeout=60))
+        syms = {str(r[0]).upper() for r in d["rows"] if r and r[0]}
+        ciks = {int(str(r[1]).lstrip("Cc")) for r in d["rows"] if len(r) > 1 and str(r[1] or "").lstrip("Cc").isdigit()}
+        return (syms, ciks) if len(syms) > 500 else None
+    except Exception as e:
+        log("universe not read, tagging everything:", type(e).__name__, str(e)[:120]); return None
+
+
+def in_universe(r, U):
+    t = r["ticker"]
+    if t.startswith("cik:"):
+        return t[4:].isdigit() and int(t[4:]) in U[1]
+    return any(x in U[0] for x in re.findall(r"[A-Z][A-Z0-9.]{0,5}", t.upper()))
+
+
+def done_ids():
+    ids = set()
+    for f in FILES:
+        if f.startswith(OUT) and f.endswith(".parquet"):
+            try:
+                ids.update(pd.read_parquet(get(f), columns=["id"])["id"].astype(str))
+            except Exception as e:
+                log("done file not read", f, type(e).__name__)
+    return ids
+
+
 def plan(kind, rows, cutoff):
     by = {}
     for r in rows:
@@ -372,13 +404,20 @@ def main():
     if budget_s < 1800:
         print("TAGGER_RESULT " + json.dumps({"finished": False, "why": "weekly GPU budget used", "week": week_key()})); return
     done = set(f for f in API.list_repo_files(REPO, repo_type=RT) if f.startswith(OUT))
+    U = universe()
+    seen = done_ids() if U else set()
+    tag = "u" + dt.datetime.utcnow().strftime("%m%d%H%M") + "_" if U else ""   # universe units get their own names, so they never meet the old chunk names
+    log("universe", len(U[0]) if U else "off", "tickers;", len(seen), "items already tagged")
     units = []
     for kind, loader in (("news", load_news), ("reddit", load_reddit), ("filings", load_filings)):
         try:
             rows = loader()
+            if U:
+                n0 = len(rows); rows = [r for r in rows if r["id"] not in seen and in_universe(r, U)]
+                log(kind, "rows", n0, "-> in universe and not yet tagged", len(rows))
         except Exception as e:
             log(kind, "load failed", type(e).__name__, str(e)[:200]); continue
-        units += [u for u in plan(kind, rows, w["model_cutoff"]) if f"{OUT}{u[0]}/{u[1]}_{u[2]:03d}.parquet" not in done]
+        units += [u for u in plan(kind, rows, w["model_cutoff"]) if U or f"{OUT}{u[0]}/{u[1]}_{u[2]:03d}.parquet" not in done]
     # forward-first across sources: every forward unit (after the cutoff) before any backlog unit
     units.sort(key=lambda u: (u[1] <= w["model_cutoff"][:7], -int(u[1].replace("-", "")), u[0]))
     log("units to do", len(units))
@@ -389,7 +428,7 @@ def main():
                 break
             rows = run_unit(kind, items, w, m)
             pd.DataFrame(rows).to_parquet("/tmp/unit.parquet", index=False)
-            CM.pending[f"{OUT}{kind}/{mo}_{c:03d}.parquet"] = open("/tmp/unit.parquet", "rb").read()
+            CM.pending[f"{OUT}{kind}/{mo}_{tag}{c:03d}.parquet"] = open("/tmp/unit.parquet", "rb").read()
             n += 1
             add_hours((time.time() - t_last) / 3600); t_last = time.time()   # ledger rides in the same batched commit
             log(kind, mo, c, "rows", len(rows))

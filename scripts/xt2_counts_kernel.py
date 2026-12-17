@@ -84,12 +84,55 @@ if STEP == "flags":
                 "where": traceback.format_exc().strip().splitlines()[-3:]})
 else:
     import counts_gate as CG
+    # ---- timing only (16 Dec: attempt 2 ran past Kaggle's 12 h with an empty log). Wrappers record when each heavy step starts and ends; they
+    # change no argument and no result. Every 30 min the Python stack goes to the log. At STOP_H hours the kernel prints the steps and the
+    # current stack on the result tag and exits WITHOUT gate_result.json or route.bundle, so the collect step pushes nothing ("confirms nothing")
+    # and the next attempt starts clean.
+    import faulthandler, threading, time as _t, functools, io
+    T0, STAGES, STOP_H = _t.time(), [], float(os.environ.get("XT2_STOP_H", "10.5"))
+    faulthandler.dump_traceback_later(1800, repeat=True)
+    def _timed(owner, name, label):
+        f = getattr(owner, name, None)
+        if f is None or getattr(f, "_timed", False):
+            return
+        @functools.wraps(f)
+        def g(*a, **k):
+            i = len(STAGES); STAGES.append([label, round((_t.time() - T0) / 60, 1), None])
+            print("XT2_STAGE start %%s at %%.1f min" %% (label, STAGES[i][1]), flush=True)
+            try:
+                return f(*a, **k)
+            finally:
+                STAGES[i][2] = round((_t.time() - T0) / 60, 1)
+                print("XT2_STAGE end %%s at %%.1f min" %% (label, STAGES[i][2]), flush=True)
+        g._timed = True
+        setattr(owner, name, g)
+    try:
+        import archive_inputs as _AI
+        for _n in ("day_rows", "panel", "layers", "lookahead", "layer_dates", "under60"):
+            _timed(_AI.ArchiveInputs, _n, "inputs." + _n)
+    except Exception as _e:
+        print("timing: archive_inputs not wrapped: %%s" %% _e, flush=True)
+    _timed(CG.B, "build_static", "build_static")
+    _timed(CG.BG, "timing_tests", "block G timing tests")
+    _timed(CG, "_item4_parity", "item 4 parity")
+    _timed(CG, "write", "write counts")
+    def _stop():
+        buf = io.StringIO()
+        for th, fr in sys._current_frames().items():
+            buf.write("".join(traceback.format_stack(fr)[-6:]))
+        print(TAG + " " + json.dumps({"step": "gate", "stopped_for_time": True, "hours": round((_t.time() - T0) / 3600, 2),
+                                      "stages_min": STAGES, "stack_tail": buf.getvalue()[-1400:],
+                                      "note": "timing stop: no gate_result.json, no route.bundle; this run confirms nothing"}), flush=True)
+        os._exit(0)
+    _tm = threading.Timer(STOP_H * 3600, _stop); _tm.daemon = True; _tm.start()
     stop, where = None, None
     try:
         CG.main(["--gate-flags", os.path.join(REPO, FLAGS_REL)])
     except BaseException as e:
         stop = "%%s: %%s" %% (type(e).__name__, str(e))
         where = [l.strip() for l in traceback.format_exc().splitlines() if l.strip().startswith("File ")][-4:]
+    _tm.cancel()
+    print(TAG + " " + json.dumps({"step": "gate", "timing_only": True, "hours": round((_t.time() - T0) / 3600, 2), "stages_min": STAGES}), flush=True)
     commits = git("rev-list", "%%s..HEAD" %% LAB_COMMIT).split()
     if commits:
         subprocess.run(["git", "-C", REPO, "bundle", "create", os.path.join(OUT, "route.bundle"), "%%s..HEAD" %% LAB_COMMIT], check=True, capture_output=True)

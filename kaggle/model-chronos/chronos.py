@@ -37,6 +37,26 @@ for f in ["full_real/hist18/daily_hist.parquet"] + sorted(x for x in FILES if x.
     for a, b in ((h, "high"), (l, "low"), (c, "close")):
         if a: keep[a] = b
     frames.append(d[list(keep)].rename(columns=keep))
+# (21 Dec 2026) the merged and top-up price files end 19 Nov 2026; the days after it are only in the daily intake's chunks
+# (full_real/updates/daily_*/prices/chunk_*.parquet: rows "adj", "rows" = JSON records of symbol, date, o, h, l, c, v, n, vw). Without them the
+# context end stayed 19 Nov, the run found that file done and exited with success and no new file.
+def chunk_frame(path):
+    import json as _j
+    x = pd.read_parquet(path, columns=["adj", "rows"])
+    parts = [pd.DataFrame(_j.loads(js), columns=["symbol", "date", "o", "h", "l", "c", "v", "n", "vw"]) for a, js in zip(x["adj"], x["rows"]) if a == "split"]
+    if not parts: return None
+    d = pd.concat(parts, ignore_index=True)
+    return d[["symbol", "date", "v", "h", "l", "c"]].rename(columns={"v": "volume", "h": "high", "l": "low", "c": "close"})
+CHUNKS = sorted(x for x in FILES if x.startswith("full_real/updates/daily_") and "/prices/chunk_" in x and x.endswith(".parquet"))
+for f in CHUNKS:
+    try:
+        d = chunk_frame(get(f))
+    except Exception as e:
+        print("skip", f, type(e).__name__); continue
+    if d is not None and len(d):
+        for k in ("volume", "high", "low", "close"): d[k] = pd.to_numeric(d[k], errors="coerce")
+        frames.append(d)
+print("daily intake chunks read:", len(CHUNKS))
 px = pd.concat(frames, ignore_index=True)
 px["date"] = pd.to_datetime(px["date"], errors="coerce").dt.tz_localize(None).dt.normalize()
 px = px.dropna(subset=["date"]).drop_duplicates(["symbol", "date"], keep="last").sort_values(["symbol", "date"])

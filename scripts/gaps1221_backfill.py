@@ -210,7 +210,7 @@ class Sec:
     def __init__(self):
         self.s = requests.Session()
         self.s.headers.update({"User-Agent": UA, "Accept-Encoding": "gzip, deflate"})
-        self.next, self.n, self.refused = 0.0, 0, 0
+        self.next, self.n, self.refused, self.doc_refused = 0.0, 0, 0, 0
 
     def get(self, url, kind="json"):
         for k in range(6):
@@ -230,6 +230,9 @@ class Sec:
                 except ValueError:
                     return None
             if r.status_code == 404:
+                return None
+            if r.status_code == 403 and "www.sec.gov" in url:          # the document host refuses an undeclared User-Agent: do not insist
+                self.doc_refused += 1
                 return None
             if r.status_code == 403:
                 self.refused += 1
@@ -519,9 +522,10 @@ def cmd_covers(a, api, fs):
             rec.append(dict(base, result=why)); continue
         f = P.iloc[0]
         url = "https://www.sec.gov/Archives/edgar/data/%d/%s/%s" % (cik, f.accessionNumber.replace("-", ""), f.primaryDocument)
-        raw = sec.get(url, kind="bytes")
+        raw = sec.get(url, kind="bytes") if sec.doc_refused < 3 else None
         if not raw:
-            rec.append(dict(base, result="document not readable", form=f.form, filed=str(f.filingDate.date()), url=url)); continue
+            why = "newer periodic report, document not read (www.sec.gov refuses the generic User-Agent)" if sec.doc_refused else "document not readable"
+            rec.append(dict(base, result=why, form=f.form, filed=str(f.filingDate.date()), url=url)); continue
         html = raw.decode("utf-8", "replace")
         got = ix_count(html)
         if got:
@@ -549,7 +553,7 @@ def cmd_covers(a, api, fs):
     fresh_txt = set(X[X.end >= lim].stock_id) - fresh_dei
     res = {"night_file": os.path.basename(night), "night_names": len(N), "stale_before": len(st), "dei_counts": len(O), "text_counts": len(X),
            "fresh_by_dei": len(fresh_dei), "fresh_by_text_only": len(fresh_txt), "stale_after_dei": len(st) - len(fresh_dei),
-           "stale_after_dei_and_text": len(st) - len(fresh_dei) - len(fresh_txt), "requests": sec.n,
+           "stale_after_dei_and_text": len(st) - len(fresh_dei) - len(fresh_txt), "requests": sec.n, "documents_refused": sec.doc_refused,
            "results": Rc.result.str.split(" \\(| after| on the").str[0].value_counts().to_dict() if len(Rc) else {}}
     os.makedirs(a.out, exist_ok=True)
     O.to_parquet(os.path.join(a.out, "counts_cover_dei.parquet"), index=False)

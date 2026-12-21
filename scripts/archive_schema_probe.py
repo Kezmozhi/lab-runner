@@ -21,6 +21,31 @@ if PATTERNS[0] == "--hashes":
                 m = pq.ParquetFile(f)
                 print("  rows %d columns %d: %s" % (m.metadata.num_rows, len(m.schema_arrow.names), ", ".join(m.schema_arrow.names)[:1500]))
     sys.exit(0)
+if PATTERNS[0] == "--coef":
+    # (22 Dec 2026, amendment 87) is the frozen screen100 pickle the same fit as one stored by the v11r run? coefficients and intercepts only: no score,
+    # no row and no label is read; prints yes / no and the largest difference, never a coefficient
+    import subprocess, pickle, hashlib, warnings
+    subprocess.run([sys.executable, "-m", "pip", "install", "-q", "scikit-learn", "lightgbm"], check=True)
+    import numpy as np
+    warnings.filterwarnings("ignore")
+    def fits(o, path="", seen=None):
+        seen = set() if seen is None else seen
+        if id(o) in seen: return
+        seen.add(id(o))
+        if hasattr(o, "coef_"): yield path, np.asarray(o.coef_, float).ravel(), np.asarray(o.intercept_, float).ravel(); return
+        kids = o.items() if isinstance(o, dict) else enumerate(o) if isinstance(o, (list, tuple)) else vars(o).items() if hasattr(o, "__dict__") else []
+        for k, v in kids: yield from fits(v, "%s/%s" % (path, k), seen)
+    got = []
+    for f in PATTERNS[1:]:
+        b = open(hf_hub_download(REPO, f, repo_type=RT, token=tok), "rb").read()
+        L = list(fits(pickle.loads(b))); got.append(L)
+        print("%s bytes %d sha256 %s linear fits %d" % (f, len(b), hashlib.sha256(b).hexdigest(), len(L)))
+        for q, c, i in L: print("   ", q[:80], "coefficients", len(c), "hash", hashlib.sha256(c.tobytes() + i.tobytes()).hexdigest()[:16])
+    for q, c, i in got[0]:
+        for q2, c2, i2 in got[1]:
+            if c.shape == c2.shape:
+                print("COMPARE %s vs %s: byte-identical %s; largest difference %.3g" % (q or "/", q2, bool(c.tobytes() == c2.tobytes() and i.tobytes() == i2.tobytes()), max(abs(c - c2).max(), abs(i - i2).max())))
+    sys.exit(0)
 files = HfApi(token=tok).list_repo_files(REPO, repo_type=RT)
 for pat in PATTERNS:
     hits = sorted(f for f in files if fnmatch.fnmatch(f, pat))

@@ -12,6 +12,10 @@ on:
       day:
         description: "list day (YYYY-MM-DD)"
         required: true
+      debug:
+        description: "tickers whose split texts to write out (public filing text)"
+        required: false
+        default: ""
 permissions:
   contents: read
 jobs:
@@ -42,10 +46,10 @@ jobs:
         run: |
           pip install -q "huggingface_hub>=0.24" pandas pyarrow
           mkdir -p out
-          python code-src/code/live/ops/share_confirm_build.py --repo data-src --day "${{ inputs.day }}" --out out/share_confirm.csv
+          python code-src/code/live/ops/share_confirm_build.py --repo data-src --day "${{ inputs.day }}" --out out/share_confirm.csv --debug "${{ inputs.debug }}"
           ls -l out
       - uses: actions/upload-artifact@v4
         with:
           name: share-confirm
-          path: out/share_confirm.csv
+          path: out/
           retention-days: 7

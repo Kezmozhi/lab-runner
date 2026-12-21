@@ -1,0 +1,65 @@
+name: Data gap back-fills 21 Dec 2026 (one-off)
+# The open gaps of the completeness guard's 19 Dec state (scripts/gaps1221_backfill.py): Alpaca news history 14 Nov - 9 Dec, SEC 8-K items /
+# 13D/G / Form 25 for 5 Nov - 2 Dec, the November auction manifests, and the SEC cover-page share-count reader. Input files only: no outcome,
+# list or ranking file. A push to its own branch runs the parts named in the commit message ([news] [sec] [auctions] [covers]); [write] lets
+# them write to the archive (one commit per part). After merge a manual start does the same. Secrets (names only): HF_TOKEN, LAB_REPO_TOKEN,
+# ALPACA_BACKFILL_KEY_ID / ALPACA_BACKFILL_SECRET (the back-fill Alpaca account: nothing shared with the live jobs). Never prints a key.
+# Research only, not trading advice.
+on:
+  push:
+    branches: [gaps-backfill-1221]
+    paths: [scripts/gaps1221_backfill.py, .github/workflows/gaps1221_backfill.yml, ops/gaps1221_trigger.txt]
+  workflow_dispatch:
+    inputs:
+      parts: { description: "parts to run, e.g. news,sec,auctions,covers", default: "" }
+      write: { description: "write to the archive (true/false)", default: "false" }
+permissions:
+  contents: read
+concurrency:
+  group: gaps1221-backfill
+  cancel-in-progress: false
+jobs:
+  backfill:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      HF_TOKEN: ${{ secrets.HF_TOKEN }}
+      ALPACA_BACKFILL_KEY: ${{ secrets.ALPACA_BACKFILL_KEY_ID }}
+      ALPACA_BACKFILL_SECRET: ${{ secrets.ALPACA_BACKFILL_SECRET }}
+      HF_HUB_DISABLE_PROGRESS_BARS: "1"
+      MSG: ${{ github.event.head_commit.message }}
+      PARTS: ${{ github.event.inputs.parts }}
+      WRITE: ${{ github.event.inputs.write }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: Kemo-Stock/microcap-signal-lab-data
+          ref: checkpoint1
+          token: ${{ secrets.LAB_REPO_TOKEN }}
+          path: lab
+          sparse-checkout: |
+            data/live/night
+            data/live/slow_store
+            data/live/slow_inputs.parquet
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -q pandas pyarrow huggingface_hub requests
+      - name: Back-fills
+        run: |
+          W=""
+          if [ "$WRITE" = "true" ] || echo "$MSG" | grep -q '\[write\]'; then W="--write"; fi
+          for p in news sec auctions covers; do
+            if echo ",$PARTS," | grep -q ",$p," || echo "$MSG" | grep -q "\[$p\]"; then
+              echo "::group::$p $W"
+              python3 -I scripts/gaps1221_backfill.py $p --lab lab --out out/$p $W || echo "$p failed"
+              echo "::endgroup::"
+            fi
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: gaps1221
+          path: out

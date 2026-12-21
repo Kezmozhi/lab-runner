@@ -20,7 +20,7 @@ concurrency:
 jobs:
   night:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 40
     steps:
       - name: Is there a lab night run whose bars are not built yet?
         id: find
@@ -89,6 +89,22 @@ jobs:
           path: lab/data/live/catalyst/dates_cache
           key: dates-cache-${{ github.run_id }}
           restore-keys: dates-cache-
+      # (21 Dec 2026) The AI summaries (code/live/webapp/ai_summary.py, branch live), moved here from the lab night job's Gemini step: Groq
+      # (GROQ_API_KEY of this repo), because the layer sends list tickers and the Gemini free tier gets public text only. It writes
+      # data/live/catalyst/ai_summaries.jsonl in this checkout, which the build below exports (ai_summaries.json). Display only; at most
+      # 60 requests; it never stops the build. The cache is not pushed back (this job saves nothing to the lab), so each night asks afresh.
+      - name: AI summaries (optional, Groq; display only, never stops the build)
+        if: steps.find.outputs.go == 'true'
+        continue-on-error: true
+        timeout-minutes: 8
+        env:
+          MICROCAP_LLM: "on"
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          RADAR_LIVE_DIR: ${{ github.workspace }}/lab/data/live
+        run: |
+          if [ -z "$GROQ_API_KEY" ]; then echo "skipped: GROQ_API_KEY not set"; exit 0; fi
+          if ! grep -q GROQ_URL live-code/code/live/webapp/ai_summary.py; then echo "skipped: the Groq version of ai_summary.py is not on live yet"; exit 0; fi
+          python live-code/code/live/webapp/ai_summary.py
       - name: Web app data (Cloudflare page), same script and settings as the lab night job had
         if: steps.find.outputs.go == 'true'
         timeout-minutes: 22

@@ -8,7 +8,7 @@ reverse split) all reach 85% agreement with Claude's labels (agreement, not grou
 Sources (units of up to 1,000 items per source and month; forward-first: months after the model's cutoff, newest first, then the older
 backlog newest first):
   news      : full_real/updates/news_first_seen (headlines), press_stream/stocktitan (headlines), full_real/news/news.parquet (headline+summary)
-  filings   : full_real/sec/exhibits.parquet (exhibit headline + text, first 4,000 characters)
+  filings   : full_real/sec/exhibits.parquet and full_real/updates/daily_*/sec/exhibits.parquet (exhibit headline + text, first 4,000 characters)
   reddit    : social_stream/reddit + reddit_extra/history/*/posts from 2026-11-18: claims (reverse_merger, deal, buyback, offering,
               pr_coming), each kept only with a verbatim quote from the post (claims without a quote are dropped)
 Every row: id, source, item_date, ticker, model, model_file, prompt_hash, model_cutoff, in_sample (item_date <= cutoff; in-sample rows are
@@ -194,14 +194,42 @@ def load_news():
     return [r for r in rows if len(r["text"]) >= 25 and r["date"]]
 
 
-def load_filings():
-    d = pd.read_parquet(get("full_real/sec/exhibits.parquet"), columns=["cik", "accession", "form", "accepted_et", "file", "headline", "text"])
+def filing_files(files):
+    """(21 Dec 2026) the exhibit files: the archive's full_real/sec/exhibits.parquet (ends Oct 2026) and every daily intake folder's
+    full_real/updates/daily_*/sec/exhibits.parquet (same columns; Nov 2026 on). Only the first was read, so filings stopped at Oct 2026."""
+    base = [x for x in files if x == "full_real/sec/exhibits.parquet"]
+    daily = sorted(x for x in files if x.startswith("full_real/updates/daily_") and x.endswith("/sec/exhibits.parquet"))
+    return base + daily
+
+
+def cik_text(c):
+    """'cik:<digits>' from an int, a float read from a mixed column (1234.0) or a zero-padded string; '' when none"""
+    try:
+        return "cik:%d" % int(float(str(c).strip()))
+    except (TypeError, ValueError):
+        return ""
+
+
+def filing_rows(d):
     rows = []
     for r in d.to_dict("records"):
         t = (str(r.get("headline") or "") + " | " + str(r.get("text") or "")).strip(" |")
         rows.append({"id": "ex:" + str(r["accession"]) + ":" + str(r.get("file") or ""), "date": str(r.get("accepted_et") or "")[:10],
-                     "ticker": "cik:" + str(r.get("cik") or ""), "text": t[:4000]})
-    return [r for r in rows if len(r["text"]) >= 60 and r["date"]]
+                     "ticker": cik_text(r.get("cik")), "text": t[:4000]})
+    return [r for r in rows if len(r["text"]) >= 60 and r["date"] and r["ticker"] and not str(r["text"]).startswith("(error")]
+
+
+def load_filings():
+    rows, seen = [], set()
+    for f in filing_files(FILES):
+        try:
+            d = pd.read_parquet(get(f), columns=["cik", "accession", "form", "accepted_et", "file", "headline", "text"])
+        except Exception as e:
+            log("filings file not read", f, type(e).__name__); continue
+        for r in filing_rows(d):
+            if r["id"] not in seen:
+                seen.add(r["id"]); rows.append(r)
+    return rows
 
 
 def load_reddit():

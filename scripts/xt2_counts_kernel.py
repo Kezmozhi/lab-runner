@@ -83,6 +83,7 @@ if STEP == "flags":
         result({"step": "flags", "written": False, "error_type": type(e).__name__, "message": str(e)[:1500],
                 "where": traceback.format_exc().strip().splitlines()[-3:]})
 else:
+    os.environ.setdefault("LAB_JOBS", "1")   # 21 Dec review of #812: serial path for the first real run (the faster algorithms stay on); the process pool waits for its timeout fix
     import counts_gate as CG
     # ---- timing only (16 Dec: attempt 2 ran past Kaggle's 12 h with an empty log). Wrappers record when each heavy step starts and ends; they
     # change no argument and no result. Every 30 min the Python stack goes to the log. At STOP_H hours the kernel prints the steps and the

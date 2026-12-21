@@ -89,9 +89,22 @@ else:
     # change no argument and no result. Every 30 min the Python stack goes to the log. At STOP_H hours the kernel prints the steps and the
     # current stack on the result tag and exits WITHOUT gate_result.json or route.bundle, so the collect step pushes nothing ("confirms nothing")
     # and the next attempt starts clean.
-    import faulthandler, threading, time as _t, functools, io
-    T0, STAGES, STOP_H = _t.time(), [], float(os.environ.get("XT2_STOP_H", "10.5"))
-    faulthandler.dump_traceback_later(1800, repeat=True)
+    import threading, time as _t, functools, io
+    T0, STAGES, STOP_H = _t.time(), [], float(os.environ.get("XT2_STOP_H", "11.3"))
+    # (22 Dec) attempt 4 died with a segmentation fault 2 s after a faulthandler.dump_traceback_later dump: that C watchdog walks the frames without
+    # the GIL, which is unsafe on Python 3.13. This thread reads sys._current_frames() under the GIL instead; it changes no result.
+    _MAIN = threading.main_thread().ident
+    def _beat():
+        while True:
+            _t.sleep(1800)
+            try:
+                fr = sys._current_frames().get(_MAIN)
+                where = " < ".join("%%s:%%d %%s" %% (os.path.basename(f.filename), f.lineno, f.name) for f in reversed(traceback.extract_stack(fr)[-5:])) if fr else "?"
+                rss = next((l.split()[1] for l in open("/proc/self/status") if l.startswith("VmRSS")), "0")
+                print("XT2_BEAT %%.1f min, %%.1f GB, at %%s" %% ((_t.time() - T0) / 60, int(rss) / 1e6, where), flush=True)
+            except Exception as _e:
+                print("XT2_BEAT failed: %%s" %% type(_e).__name__, flush=True)
+    threading.Thread(target=_beat, daemon=True).start()
     def _timed(owner, name, label):
         f = getattr(owner, name, None)
         if f is None or getattr(f, "_timed", False):

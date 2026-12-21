@@ -20,24 +20,60 @@ SLOTS = [
     ("judge_inputs.yml", "13:05", (0, 1, 2, 3, 4)),
     ("runner:lab_borrow.yml", "13:17", (0, 1, 2, 3, 4)),           # (9 Dec) moved off the lab account (budget guard paused it)
     ("runner:lab_borrow.yml", "20:47", (0, 1, 2, 3, 4)),
+    # (22 Dec 2026) every other timed job of this repo: on 21 Dec GitHub started 1 of about 40 news first-seen runs, no dossier and 1 of about 50 guard
+    # runs. The spike-radar Worker now starts this guard every 15 minutes; a 4th field is the slot's own grace in minutes (longer than GitHub's
+    # usual delay for the long jobs, so a late cron run and a dispatch do not both run).
+    ("runner:lab_daily_intake.yml", "03:17", (1, 2, 3, 4, 5), 110),
+    ("runner:lab_night_watch.yml", "05:20", (1, 2, 3, 4, 5), 90),
+    ("runner:lab_option_bars.yml", "06:23", (1, 2, 3, 4, 5), 90),
+    ("runner:lab_refill.yml", "06:47", (1, 2, 3, 4, 5), 60),
+    ("runner:lab_dossier.yml", "14:40", (0, 1, 2, 3, 4), 90),
+    ("runner:lab_weekly_inputs.yml", "13:17", (5,), 90),
+    ("runner:lab_minute_history.yml", "03:23", (6,), 120),
+    ("runner:model_tagger_daily.yml", "01:43", (0, 1, 2, 3, 4, 5, 6), 60),
+]
+# jobs that run again and again: (workflow, UTC hours, days, the longest gap in minutes before this guard starts one)
+WD, WE = (0, 1, 2, 3, 4), (5, 6)
+EVERY = [
+    ("runner:news_first_seen.yml", range(11, 24), WD, 20),
+    ("runner:news_first_seen.yml", range(0, 24), WE, 190),
+    ("runner:reddit_stream.yml", range(0, 24), WD, 25),
+    ("runner:reddit_stream.yml", range(0, 24), WE, 75),
+    ("runner:lab_web_nightly.yml", range(21, 24), WD, 25),
+    ("runner:lab_web_nightly.yml", range(0, 6), (1, 2, 3, 4, 5), 25),
+    ("runner:catalyst_csv_mirror.yml", range(0, 24), WD, 45),
+    ("runner:kaggle_chain.yml", range(0, 24), (0, 1, 2, 3, 4, 5, 6), 420),
 ]
 
 
 def missed(now, slots, runs):
     """now: aware UTC datetime. runs: {workflow file: [created_at datetimes]}. Returns the workflow files to dispatch (once per file)."""
     out = []
-    for wf, hhmm, days in slots:
+    for wf, hhmm, days, *g in slots:
+        grace = g[0] if g else GRACE_MIN
         if now.weekday() not in days:
             continue
         h, m = map(int, hhmm.split(":"))
         slot = now.replace(hour=h, minute=m, second=0, microsecond=0)
         age = (now - slot).total_seconds() / 60.0
-        if age < GRACE_MIN or age > MAX_AGE_H * 60:
+        if age < grace or age > MAX_AGE_H * 60:
             continue
         since = slot - dt.timedelta(minutes=LEAD_MIN)
         if any(c >= since for c in runs.get(wf, [])):
             continue
         if wf not in out:
+            out.append(wf)
+    return out
+
+
+def overdue(now, every, runs):
+    """the repeated jobs whose newest run (queued, running or finished) is older than their gap, in their hours. runs as in missed()"""
+    out = []
+    for wf, hours, days, gap in every:
+        if now.weekday() not in days or now.hour not in hours or wf in out:
+            continue
+        last = max(runs.get(wf, []), default=None)
+        if last is None or (now - last).total_seconds() / 60.0 > gap:
             out.append(wf)
     return out
 
@@ -66,15 +102,16 @@ def main(argv):
         return 0
     now = dt.datetime.now(dt.timezone.utc)
     runs = {}
-    for wf in sorted({s[0] for s in SLOTS}):
+    for wf in sorted({s[0] for s in SLOTS} | {e[0] for e in EVERY}):
         try:
             repo, f, tok = target(wf, token, rtoken)
             js = _api("actions/workflows/%s/runs?per_page=10" % f, tok, repo=repo)
             runs[wf] = [dt.datetime.strptime(r["created_at"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=dt.timezone.utc) for r in js.get("workflow_runs", [])]
         except Exception as e:
             print("could not read runs of %s: %s" % (wf, str(e)[:80]))
-            return 0                      # unknown is not missed: never dispatch on a failed read
+            runs[wf] = [now]              # unknown is not missed: never dispatch this one on a failed read; the others are still checked
     todo = missed(now, SLOTS, runs)
+    todo += [w for w in overdue(now, EVERY, runs) if w not in todo]
     print("%s UTC: missed slots -> %s" % (now.strftime("%Y-%m-%d %H:%M"), todo or "none"))
     for wf in todo:
         if dry:

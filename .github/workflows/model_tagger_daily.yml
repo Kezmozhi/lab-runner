@@ -1,0 +1,29 @@
+name: Open-model tagger (daily check, pushes while the week's GPU budget lasts)
+# (22 Dec 2026) Nothing restarted the Kaggle tagger when a new week's GPU budget began. Once a day: if the tagger is due (scripts/tagger_due.py: the
+# bake-off winner exists and this ISO week's hours are under the budget) and not running, push it. Same guard as the other open-model kernels.
+# Research and display only, not trading advice. Prints statuses and hours only.
+on:
+  schedule:
+    - cron: "43 1 * * *"
+  workflow_dispatch: {}
+permissions:
+  contents: read
+concurrency:
+  group: kaggle-models
+  cancel-in-progress: false
+jobs:
+  push:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      KAGGLE_USERNAME: ${{ secrets.KAGGLE_USERNAME }}
+      KAGGLE_KEY: ${{ secrets.KAGGLE_KEY }}
+      KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: pip install --quiet --upgrade kaggle huggingface_hub
+      - name: Push when due and free
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        run: |
+          if python3 scripts/tagger_due.py; then bash scripts/model_kernel_guard.sh model-tagger push; else echo "not due"; fi

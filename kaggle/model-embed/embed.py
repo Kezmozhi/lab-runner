@@ -61,9 +61,14 @@ def rows_news():
         out.append(("an:" + str(r["id"]), str(r.get("created_at") or "")[:10], str(r.get("symbols") or ""), (str(r.get("headline") or "") + ". " + str(r.get("summary") or ""))[:1500]))
     return out
 def rows_filings():
-    d = pd.read_parquet(get("full_real/sec/exhibits.parquet"), columns=["cik", "accession", "accepted_et", "file", "headline", "text"])
-    return [("ex:%s:%s" % (r["accession"], r.get("file") or ""), str(r.get("accepted_et") or "")[:10], "cik:" + str(r.get("cik") or ""),
-             (str(r.get("headline") or "") + " | " + str(r.get("text") or ""))[:1500]) for r in d.to_dict("records")]
+    """(22 Dec 2026) the archive's exhibits file ends in October 2026; the daily intake folders hold the later ones (as tagger.py exhibit_files, #88)"""
+    out, cols = [], ["cik", "accession", "accepted_et", "file", "headline", "text"]
+    fs = [x for x in FILES if x == "full_real/sec/exhibits.parquet"] + sorted(x for x in FILES if x.startswith("full_real/updates/daily_") and x.endswith("/sec/exhibits.parquet"))
+    for f in fs:
+        for r in pd.read_parquet(get(f), columns=cols).to_dict("records"):
+            out.append(("ex:%s:%s" % (r["accession"], r.get("file") or ""), str(r.get("accepted_et") or "")[:10], "cik:" + str(r.get("cik") or ""),
+                        (str(r.get("headline") or "") + " | " + str(r.get("text") or ""))[:1500]))
+    return out
 def rows_reddit():
     out = []
     for f in sorted(x for x in FILES if x.startswith("social_stream/reddit/") and x.endswith(".parquet")):

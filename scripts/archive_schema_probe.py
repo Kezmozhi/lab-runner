@@ -9,6 +9,18 @@ PATTERNS = sys.argv[1:] or ["full_real/news/news.parquet", "full_real/news/news_
     "full_real/reddit_raw/daily/*", "full_real/reddit_raw/posts/*", "reddit_extra/history/Microcap/*", "full_real/micro_hist/*",
     "full_real/daily/*", "full_real/prices_merged/*", "full_real/updates/news_first_seen/20261213T220524Z.parquet", "full_real/radar/*"]
 tok = os.environ["HF_TOKEN"]
+if PATTERNS[0] == "--hashes":
+    # (22 Dec 2026) the archive's own record of each file: SHA-256, exact bytes, row count and column names; no value is read
+    import pyarrow.parquet as pq
+    from huggingface_hub import HfFileSystem
+    fs = HfFileSystem(token=tok)
+    for i in HfApi(token=tok).get_paths_info(REPO, PATTERNS[1:], repo_type=RT):
+        print("%s\n  bytes %d sha256 %s" % (i.path, i.size, i.lfs.sha256 if getattr(i, "lfs", None) else "(not LFS)"))
+        if i.path.endswith(".parquet"):
+            with fs.open("datasets/%s/%s" % (REPO, i.path), "rb") as f:
+                m = pq.ParquetFile(f)
+                print("  rows %d columns %d: %s" % (m.metadata.num_rows, len(m.schema_arrow.names), ", ".join(m.schema_arrow.names)[:1500]))
+    sys.exit(0)
 files = HfApi(token=tok).list_repo_files(REPO, repo_type=RT)
 for pat in PATTERNS:
     hits = sorted(f for f in files if fnmatch.fnmatch(f, pat))

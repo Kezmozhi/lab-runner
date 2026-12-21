@@ -5,7 +5,7 @@ Sub-commands (each one archive commit at most, with --write; without it a read-o
   news      Alpaca news history (/v1beta1/news) for New York days 14 Nov - 9 Dec 2026 against the items the intake stored; items the
             archive does not hold go to full_real/updates/refill/news_alpaca/<day>__refill_<stamp>/{news,news_symbols}.parquet
             (collected_utc, late_collected=true). Per-day counts by vendor source in the log.
-  sec       EDGAR (data.sec.gov submissions of every target CIK) for 5 Nov - 2 Dec 2026: 8-K, Schedule 13D/G and Form 25 filings, rows (same columns as the intake's sec/filings.parquet); filings the archive does not hold go to
+  sec       EDGAR (data.sec.gov submissions of every target CIK) for 3 Nov - 7 Dec 2026: 8-K, Schedule 13D/G and Form 25 filings, rows (same columns as the intake's sec/filings.parquet); filings the archive does not hold go to
             full_real/updates/refill/sec_filings/<stamp>/filings.parquet; backfill manifests ops/manifests/{sec_8k_items,sec_13dg,
             sec_form25}/<stamp>_backfill.jsonl per SEC day (archive + back-filled filings). SEC fair access: a generic User-Agent
             without an e-mail address, at most 8 requests a second.
@@ -278,7 +278,7 @@ def rows_from_submissions(cik, j, want):
 
 
 def cmd_sec(a, api, fs):
-    lo, hi = "2026-11-05", "2026-12-02"
+    lo, hi = "2026-11-03", "2026-12-07"                           # every SEC day before the intake's first manifest line (8 Dec)
     folders = intake_folders(api, "2026-11-01", "2026-12-12")
     F = []
     for f in folders:
@@ -355,7 +355,7 @@ def cmd_sec(a, api, fs):
             N2["collected_utc"], N2["late_collected"] = NOW_ISO, True
             adds[path] = pq_bytes(N2)
         adds["ops/completeness/refill_1221/sec_days.csv"] = T.to_csv(index=False)
-        commit(api, adds, "SEC 8-K items, 13D/G, Form 25 back-fill 5 Nov - 2 Dec 2026 from EDGAR: %d filings, manifests per SEC day" % len(NEW))
+        commit(api, adds, "SEC 8-K items, 13D/G, Form 25 back-fill 3 Nov - 7 Dec 2026 from EDGAR: %d filings, manifests per SEC day" % len(NEW))
     print("SEC_RESULT " + json.dumps({"days": len(T), "backfilled": len(NEW), "index_missing": idx_missing, "requests": sec.n}))
 
 
@@ -486,8 +486,8 @@ def cmd_covers(a, api, fs):
     lim = today - pd.Timedelta(days=120)
     night = sorted(glob.glob(os.path.join(a.lab, "data/live/night/*.csv.gz")))[-1]
     N = pd.read_csv(night, usecols=["stock_id", "symbol", "cik", "shares_asof"])
-    N["asof"] = pd.to_datetime(N.shares_asof, errors="coerce")
-    st = N[N.asof < lim].copy()
+    N["cnt_asof"] = pd.to_datetime(N.shares_asof, errors="coerce")
+    st = N[N.cnt_asof < lim].copy()
     store = os.path.join(a.lab, "data/live/slow_store")
     C = pd.concat([pd.read_parquet(f) for f in [os.path.join(store, "base/counts.parquet")] + sorted(glob.glob(os.path.join(store, "weeks/*/counts.parquet")))],
                   ignore_index=True)
@@ -497,7 +497,7 @@ def cmd_covers(a, api, fs):
     sec = Sec()
     out, txt, rec = [], [], []
     for r in st.itertuples(index=False):
-        base = dict(stock_id=r.stock_id, symbol=r.symbol, count_asof=str(r.asof.date()) if pd.notna(r.asof) else "")
+        base = dict(stock_id=r.stock_id, symbol=r.symbol, count_asof=str(r.cnt_asof.date()) if pd.notna(r.cnt_asof) else "")
         cik = pd.to_numeric(r.cik, errors="coerce")
         if pd.isna(cik):
             rec.append(dict(base, result="no CIK")); continue
@@ -507,7 +507,7 @@ def cmd_covers(a, api, fs):
         if D.empty:
             rec.append(dict(base, result="no SEC submissions")); continue
         D["filingDate"] = pd.to_datetime(D.filingDate, errors="coerce")
-        nf = max(newest.get(r.stock_id, pd.Timestamp("1900-01-01")), r.asof if pd.notna(r.asof) else pd.Timestamp("1900-01-01"))
+        nf = max(newest.get(r.stock_id, pd.Timestamp("1900-01-01")), r.cnt_asof if pd.notna(r.cnt_asof) else pd.Timestamp("1900-01-01"))
         P = D[D.form.isin(PERIODIC) & (D.filingDate > nf)].sort_values("filingDate", ascending=False)
         last6k = D[D.form.isin(("6-K", "6-K/A")) & (D.filingDate > nf)]
         if P.empty:

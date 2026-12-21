@@ -105,6 +105,16 @@ jobs:
                   if any(k in t for k in ('XT2_FLAGS_RESULT', 'XT2_COUNTS_RESULT', 'GATE_FLAGS_RESULT', 'Error', 'Traceback', 'MissingInput', 'GateStop', 'OutcomeReadBlocked')):
                       print(t.rstrip()[:1500])
           " | tail -30
+          # (22 Dec 2026) a run that ends with no result file: its whole log goes to the PRIVATE lab branch only (never printed here), so the cause can be read
+          if ! ls out/out/gate_result.json out/gate_result.json >/dev/null 2>&1 && ls out/*.log >/dev/null 2>&1; then
+            mkdir -p lab/docs/xt2_counts_run/logs
+            F="docs/xt2_counts_run/logs/${STEP}_$(date -u +%Y%m%dT%H%MZ).log"
+            cat out/*.log | sed -E 's/(hf_|gh[pousr]_|github_pat_|KGAT_)[A-Za-z0-9_]+/[masked]/g' > "lab/$F"
+            ( cd lab && git config user.name "lab-bot" && git config user.email "lab-bot@users.noreply.github.com" && git add "$F" \
+              && git commit -q -m "XT2 $STEP kernel: log of a run that ended with no result (confirms nothing; no outcome read)" \
+              && git push -q "https://x-access-token:${LAB_REPO_TOKEN}@github.com/Kemo-Stock/microcap-signal-lab-data.git" "HEAD:$BR" ) \
+              && echo "log saved to the private lab branch: $(wc -l < "lab/$F") lines"
+          fi
           R=$(ls out/out/gate_result.json out/gate_result.json 2>/dev/null | head -1)
           [ -n "$R" ] || { echo "no result file: the run confirms nothing"; exit 0; }
           O=$(dirname "$R")

@@ -72,7 +72,11 @@ jobs:
           ref: live
           token: ${{ secrets.LAB_REPO_TOKEN }}
           path: live-code
-          sparse-checkout: code
+          # (22 Dec 2026) docs too: the setup alerts page reads its fixed settings file from there. With code only, every build since this
+          # job moved here (9 Dec) wrote the "could not be built tonight" stub instead of the page.
+          sparse-checkout: |
+            code
+            docs
       - uses: actions/setup-python@v5
         if: steps.find.outputs.go == 'true'
         with:

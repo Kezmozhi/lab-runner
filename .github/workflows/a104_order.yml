@@ -2,14 +2,15 @@ name: A104, does the Day model order stocks better than plain volatility (Kaggle
 # Amendment 104. Work: code/kaggle/bundle_a104.py and code/lab/a104 of the lab commit given; refused unless the amendment is frozen.
 #   rehearse  inputs and checks only, no test
 #   run       the ONE run; the job refuses when its mark or result file exists
+#   recompute a separate program computes the deciding values again; it changes nothing
 #   collect   the state and the one public result line (words and counts)
 # This log is public: never a stock, a day, a log line or a key. Research only, not trading advice.
 on:
   workflow_dispatch:
     inputs:
       commit: { description: "lab commit that holds the frozen amendment 104 (40 hex)", required: true }
-      kernel: { description: "for collect: rehearse or run", required: false, default: rehearse }
-      action: { description: "rehearse, run or collect", required: true }
+      kernel: { description: "for collect: rehearse, run or recompute", required: false, default: rehearse }
+      action: { description: "rehearse, run, recompute or collect", required: true }
 permissions:
   contents: read
 concurrency:
@@ -28,8 +29,8 @@ jobs:
       - name: Check the inputs
         run: |
           printf '%s' "$SHA" | grep -qE '^[0-9a-f]{40}$' || { echo "::error::commit must be 40 hex"; exit 1; }
-          case "$ACT" in rehearse|run|collect) ;; *) echo "::error::action must be rehearse, run or collect"; exit 1;; esac
-          case "$KIND" in rehearse|run) ;; *) echo "::error::kernel must be rehearse or run"; exit 1;; esac
+          case "$ACT" in rehearse|run|recompute|collect) ;; *) echo "::error::action must be rehearse, run, recompute or collect"; exit 1;; esac
+          case "$KIND" in rehearse|run|recompute) ;; *) echo "::error::kernel must be rehearse or run"; exit 1;; esac
       - uses: actions/checkout@v4
         if: inputs.action != 'collect'
         with:
@@ -58,7 +59,9 @@ jobs:
           D = "a104_order_v1/"
           f = [x for x in HfApi(token=os.environ["HF_TOKEN"]).list_repo_files("Kemo2026/microcap-research-archive", repo_type="dataset") if x.startswith(D)]
           print("files in the folder: %d" % len(f))
-          if D + "result.json" in f or D + "started.json" in f:
+          if os.environ["ACT"] == "recompute" and D + "result.json" not in f:
+              sys.exit("no result to recompute")
+          if os.environ["ACT"] != "recompute" and (D + "result.json" in f or D + "started.json" in f):
               sys.exit("the one run is done")
           if os.environ["ACT"] == "run" and D + "rehearsal.json" not in f:
               sys.exit("no rehearsal record")

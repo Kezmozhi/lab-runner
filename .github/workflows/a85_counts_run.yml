@@ -10,6 +10,7 @@ on:
     inputs:
       commit: { description: "lab commit that holds the gate (40 hex)", required: true }
       action: { description: "rehearse, push or collect", required: true, default: collect }
+      first_push: { description: "1 only for the very first push of this kernel", required: false, default: "0" }
 permissions:
   contents: read
 concurrency:
@@ -22,6 +23,7 @@ jobs:
     env:
       SHA: ${{ inputs.commit }}
       ACT: ${{ inputs.action }}
+      A85_FIRST_PUSH: ${{ inputs.first_push }}
     steps:
       - name: Check the inputs
         run: |

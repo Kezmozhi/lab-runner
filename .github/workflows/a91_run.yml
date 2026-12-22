@@ -1,0 +1,110 @@
+name: A91, the registered development run of the simulated trades (Kaggle)
+# Amendment 91 with errata 1 to 3. Work: code/kaggle/bundle_a91_run.py and code/lab/a91/a91_run.py of the lab commit given.
+# One commit for all three steps: another commit with other code or texts needs a new rehearsal.
+#   rehearse  first puts docs/a91_td_scores.parquet on the private archive (once, its hash checked); then inputs only, no outcome
+#   check     erratum 3's check, ONCE; it reads the published +30% touches again and nothing of amendment 91
+#   run       the ONE run; the job refuses without a passed check, and when a marker or a result exists
+#   collect   the state and the one public result line (a word and counts)
+# This log is public: never a stock, a day, a log line, a result number or a key. Research only, not trading advice.
+on:
+  workflow_dispatch:
+    inputs:
+      commit: { description: "lab commit that holds the frozen erratum 3 (40 hex)", required: true }
+      action: { description: "rehearse, check, run or collect", required: true, default: collect }
+      kernel: { description: "for collect: rehearse, check or run", required: false, default: rehearse }
+permissions:
+  contents: read
+concurrency:
+  group: a91-run
+  cancel-in-progress: false
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      SHA: ${{ inputs.commit }}
+      ACT: ${{ inputs.action }}
+      KIND: ${{ inputs.kernel }}
+      K: kareemelsheikh2026/lab-a91-run-${{ inputs.action == 'collect' && inputs.kernel || inputs.action }}
+    steps:
+      - name: Check the inputs
+        run: |
+          printf '%s' "$SHA" | grep -qE '^[0-9a-f]{40}$' || { echo "::error::commit must be 40 hex"; exit 1; }
+          case "$ACT" in rehearse|check|run|collect) ;; *) echo "::error::action must be rehearse, check, run or collect"; exit 1;; esac
+          case "$KIND" in rehearse|check|run) ;; *) echo "::error::kernel must be rehearse, check or run"; exit 1;; esac
+      - uses: actions/checkout@v4
+        if: inputs.action != 'collect'
+        with:
+          repository: Kemo-Stock/microcap-signal-lab-data
+          ref: ${{ inputs.commit }}
+          token: ${{ secrets.LAB_REPO_TOKEN }}
+          path: lab
+          fetch-depth: 0
+          filter: blob:none
+          persist-credentials: true
+      - run: pip install --quiet --upgrade kaggle huggingface_hub numpy pandas pyarrow
+      - name: Start
+        if: inputs.action != 'collect'
+        env:
+          KAGGLE_USERNAME: ${{ secrets.KAGGLE_USERNAME }}
+          KAGGLE_KEY: ${{ secrets.KAGGLE_KEY }}
+          KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          HF_HUB_DISABLE_PROGRESS_BARS: "1"
+        run: |
+          for k in rehearse check run; do
+            s=$(kaggle kernels status "kareemelsheikh2026/lab-a91-run-$k" 2>&1 | tr 'a-z' 'A-Z' || true)
+            case "$s" in *RUNNING*|*QUEUED*) echo "::error::a step is already running"; exit 1;; esac
+          done
+          python3 - <<'P'
+          import hashlib, json, os, sys, time
+          from huggingface_hub import HfApi, hf_hub_download
+          act, repo, D = os.environ["ACT"], "Kemo2026/microcap-research-archive", "a91_run_v1/"
+          tok = os.environ["HF_TOKEN"]
+          api = HfApi(token=tok)
+          if api.repo_info(repo, repo_type="dataset").private is not True:
+              sys.exit("the archive is not private")
+          f = [x[len(D):] for x in api.list_repo_files(repo, repo_type="dataset") if x.startswith(D)]
+          print("files in the folder: %d" % len(f))
+          if any(x.startswith("a91_result") or x in ("a91_started.json", "a91_trials.csv") for x in f):
+              sys.exit("the one run was started or is done")
+          if act == "check" and "a91_substitute_check.json" in f:
+              sys.exit("the check was made: it runs once")
+          if act == "check" and not any(x.startswith("rehearsal_") for x in f):
+              sys.exit("no rehearsal record")
+          if act == "run" and "a91_substitute_check.json" not in f:
+              sys.exit("no check record")
+          # T-D's ranked rows: too large for the kernel, so the job reads them from the archive
+          name, src = "inputs/a91_td_scores.parquet", "lab/docs/a91_td_scores.parquet"
+          sha = lambda p: hashlib.sha256(open(p, "rb").read()).hexdigest()
+          want = json.load(open("lab/docs/a91_td_lists.json"))["all_scores_sha256"]
+          if sha(src) != want:
+              sys.exit("the ranked rows are not the recorded file")
+          if name not in f:
+              if act != "rehearse":
+                  sys.exit("the ranked rows are not on the archive: rehearse first")
+              for k in range(6):
+                  try:
+                      api.upload_file(path_or_fileobj=src, path_in_repo=D + name, repo_id=repo, repo_type="dataset", commit_message="a91 run: T-D's ranked rows")
+                      break
+                  except Exception as e:
+                      if k == 5:
+                          sys.exit("the upload failed: %s" % type(e).__name__)
+                      time.sleep(20 * (k + 1))
+          if sha(hf_hub_download(repo, D + name, repo_type="dataset", token=tok, local_dir=os.environ["RUNNER_TEMP"] + "/hf")) != want:
+              sys.exit("the ranked rows on the archive are not the recorded file")
+          print("ranked rows: on the archive, hash checked")
+          P
+          python3 lab/code/kaggle/bundle_a91_run.py "$SHA" "$ACT" "$RUNNER_TEMP/k"
+          said=$(kaggle kernels push -p "$RUNNER_TEMP/k" 2>&1 || true)
+          case "$said" in *"successfully pushed"*) echo "pushed";; *) echo "::error::push failed"; exit 1;; esac
+      - name: State and result line
+        if: inputs.action == 'collect'
+        env:
+          KAGGLE_USERNAME: ${{ secrets.KAGGLE_USERNAME }}
+          KAGGLE_KEY: ${{ secrets.KAGGLE_KEY }}
+          KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
+        run: |
+          kaggle kernels status "$K" 2>&1 | grep -oiE "RUNNING|QUEUED|COMPLETE|ERROR|CANCEL[A-Z_]*|not found|403|404" | head -1
+          mkdir -p "$RUNNER_TEMP/out"; kaggle kernels output "$K" -p "$RUNNER_TEMP/out" >/dev/null 2>&1 || true
+          cat "$RUNNER_TEMP/out/a91_run_public.txt" 2>/dev/null | grep '^A91_RUN_RESULT' | head -1 | cut -c1-600 || echo "no result line"

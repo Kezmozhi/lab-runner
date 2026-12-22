@@ -1,0 +1,41 @@
+name: A87 4.5 raw daily bars (Alpaca SIP, whole universe; inputs only)
+# Started by hand only.
+# Runs code/lab/a87/fetch_raw_daily.py of the lab commit given. It stores a87_raw_daily_v1/ on the private archive in one commit and prints counts and the
+# manifest's SHA-256, which is then committed to code/lab/a87/raw_daily_pin.json before the rehearsal. At most 50 Alpaca calls a minute.
+# Start it outside the live jobs' windows. This log is public: never a ticker, a day or a key.
+on:
+  workflow_dispatch:
+    inputs:
+      commit: { description: "lab commit (40 hex)", required: true }
+permissions:
+  contents: read
+concurrency:
+  group: a87-raw-bars
+  cancel-in-progress: false
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 330
+    steps:
+      - name: Check the input
+        env:
+          SHA: ${{ inputs.commit }}
+        run: printf '%s' "$SHA" | grep -qE '^[0-9a-f]{40}$' || { echo "::error::commit must be 40 hex"; exit 1; }
+      - uses: actions/checkout@v4
+        with:
+          repository: Kemo-Stock/microcap-signal-lab-data
+          ref: ${{ inputs.commit }}
+          token: ${{ secrets.LAB_REPO_TOKEN }}
+          path: lab
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: pip install --quiet pandas pyarrow huggingface_hub
+      - name: Fetch and store
+        env:
+          ALPACA_KEY_ID: ${{ secrets.ALPACA_KEY_ID }}
+          ALPACA_SECRET: ${{ secrets.ALPACA_SECRET }}
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          HF_HUB_DISABLE_PROGRESS_BARS: "1"
+        run: python3 -I lab/code/lab/a87/fetch_raw_daily.py

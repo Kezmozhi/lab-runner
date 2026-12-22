@@ -5,10 +5,9 @@ name: Reddit stream (runner)
 # social_stream/reddit/<day>.parquet (the nightly export's format), one Hugging Face commit per run. Pacing: one request every 1.5 s, stop on 429
 # (cursors kept). (15 Dec, the user) every post and comment is also kept raw in social_stream/reddit_raw/<day>.parquet (authors only as
 # sha256('reddit:'+name); first_seen_utc; a changed text is a new row; score / num_comments only with captured_utc). Every 15 minutes on weekdays, hourly on weekends. Logs print counts only. Research only, not trading advice.
+# (22 Dec 2026, the user: "finish all reddit stuff ... turn this page") The schedule is off: the source has given nothing since 17 Dec 2026, 18:06 UTC.
+# To start again, put back the two lines: schedule, cron "*/15 * * * 1-5" and "7 * * * 0,6", and the two lines in scripts/slot_guard.py.
 on:
-  schedule:
-    - cron: "*/15 * * * 1-5"
-    - cron: "7 * * * 0,6"
   workflow_dispatch:
     inputs:
       mode:

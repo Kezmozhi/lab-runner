@@ -37,8 +37,6 @@ WD, WE = (0, 1, 2, 3, 4), (5, 6)
 EVERY = [
     ("runner:news_first_seen.yml", range(11, 24), WD, 20),
     ("runner:news_first_seen.yml", range(0, 24), WE, 190),
-    ("runner:reddit_stream.yml", range(0, 24), WD, 25),
-    ("runner:reddit_stream.yml", range(0, 24), WE, 75),
     ("runner:lab_web_nightly.yml", range(21, 24), WD, 25),
     ("runner:lab_web_nightly.yml", range(0, 6), (1, 2, 3, 4, 5), 25),
     ("runner:catalyst_csv_mirror.yml", range(0, 24), WD, 45),

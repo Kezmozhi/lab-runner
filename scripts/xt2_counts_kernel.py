@@ -126,6 +126,40 @@ else:
             _timed(_AI.ArchiveInputs, _n, "inputs." + _n)
     except Exception as _e:
         print("timing: archive_inputs not wrapped: %%s" %% _e, flush=True)
+    # ---- (22 Dec, attempt 6) a finished block's look-ahead report is kept on the private archive, so an attempt stopped for time goes on from there.
+    # The key is the hash of every non-test file of code/lab at this commit, the block, the window, the pairs and the seed: other code, other key. The
+    # report is stored and given back unchanged (pickle, with its SHA-256 in the file name). It holds test counts, no outcome.
+    try:
+        import hashlib, pickle
+        from huggingface_hub import HfApi, hf_hub_download
+        _tok = open(sorted(glob.glob("/kaggle/input/**/hf_token.txt", recursive=True))[0]).read().strip()
+        _api, _HR = HfApi(token=_tok), "Kemo2026/microcap-research-archive"
+        _tree = "\n".join(l for l in git("ls-tree", "-r", "HEAD", "code/lab").splitlines() if "/test_" not in l)
+        if len(_tree) < 1000:
+            raise RuntimeError("the code tree could not be listed")
+        _look = _AI.ArchiveInputs.lookahead
+        def _kept(self, block, w, pairs, seed):
+            pre = "xt2_lookahead_kept/%%s/%%s_%%s_" %% (hashlib.sha256((_tree + "|%%s|%%s" %% (pairs, seed)).encode()).hexdigest()[:24], block, w)
+            try:
+                old = [f for f in _api.list_repo_files(_HR, repo_type="dataset") if f.startswith(pre)]
+                if len(old) == 1:
+                    raw = open(hf_hub_download(_HR, old[0], repo_type="dataset", token=_tok, local_dir="/kaggle/tmp/kept"), "rb").read()
+                    if hashlib.sha256(raw).hexdigest() == old[0][len(pre):-4]:
+                        print("XT2_KEPT block %%s: report of an earlier attempt on the same code" %% block, flush=True)
+                        return pickle.loads(raw)
+            except Exception as _e:
+                print("XT2_KEPT not read: %%s" %% type(_e).__name__, flush=True)
+            res = _look(self, block, w, pairs, seed)
+            try:
+                raw = pickle.dumps(res)
+                _api.upload_file(path_or_fileobj=raw, path_in_repo=pre + hashlib.sha256(raw).hexdigest() + ".pkl", repo_id=_HR, repo_type="dataset", commit_message="xt2 counts gate: look-ahead report of block " + block)
+                print("XT2_KEPT block %%s saved" %% block, flush=True)
+            except Exception as _e:
+                print("XT2_KEPT not saved: %%s" %% type(_e).__name__, flush=True)
+            return res
+        _AI.ArchiveInputs.lookahead = functools.wraps(_look)(_kept)
+    except Exception as _e:
+        print("XT2_KEPT off: %%s" %% type(_e).__name__, flush=True)
     _timed(CG.B, "build_static", "build_static")
     _timed(CG.BG, "timing_tests", "block G timing tests")
     _timed(CG, "_item4_parity", "item 4 parity")

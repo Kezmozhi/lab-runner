@@ -1,0 +1,56 @@
+name: A85 counts-only gate (Kaggle; inputs only)
+# Started by hand only.
+# The work is done by code/lab/a85/kaggle_kernel_counts/a85_counts_run_job.py of the lab commit given (tests: code/lab/a85/test_counts_run.py).
+#   rehearse  a synthetic self-test on Kaggle, then the real files and their columns: no row is read
+#   push      the counts gate (inputs only); refused until a rehearsal of the same commit has passed, and once a result of that commit exists
+#   collect   the state, the commit, one word (rehearsed, passed, would_stop) and two counts; a failed run's log goes to the private lab branch a85-counts-logs
+# This log is public: never a stock, a day, a log line or a key. Research only, not trading advice.
+on:
+  workflow_dispatch:
+    inputs:
+      commit: { description: "lab commit that holds the gate (40 hex)", required: true }
+      action: { description: "rehearse, push or collect", required: true, default: collect }
+permissions:
+  contents: read
+concurrency:
+  group: a85-counts-run
+  cancel-in-progress: false
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      SHA: ${{ inputs.commit }}
+      ACT: ${{ inputs.action }}
+    steps:
+      - name: Check the inputs
+        run: |
+          printf '%s' "$SHA" | grep -qE '^[0-9a-f]{40}$' || { echo "::error::commit must be 40 hex"; exit 1; }
+          case "$ACT" in rehearse|push|collect) ;; *) echo "::error::action must be rehearse, push or collect"; exit 1;; esac
+      - uses: actions/checkout@v4
+        with:
+          repository: Kemo-Stock/microcap-signal-lab-data
+          ref: ${{ inputs.commit }}
+          token: ${{ secrets.LAB_REPO_TOKEN }}
+          path: lab
+          persist-credentials: false
+      - run: pip install --quiet --upgrade kaggle huggingface_hub
+      - name: Start (rehearse or push)
+        if: inputs.action == 'rehearse' || inputs.action == 'push'
+        env:
+          KAGGLE_USERNAME: ${{ secrets.KAGGLE_USERNAME }}
+          KAGGLE_KEY: ${{ secrets.KAGGLE_KEY }}
+          KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          HF_HUB_DISABLE_PROGRESS_BARS: "1"
+        run: python3 lab/code/lab/a85/kaggle_kernel_counts/a85_counts_run_job.py start "$ACT" "$SHA"
+      - name: Collect
+        if: inputs.action == 'collect'
+        env:
+          KAGGLE_USERNAME: ${{ secrets.KAGGLE_USERNAME }}
+          KAGGLE_KEY: ${{ secrets.KAGGLE_KEY }}
+          KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          LAB_REPO_TOKEN: ${{ secrets.LAB_REPO_TOKEN }}
+          HF_HUB_DISABLE_PROGRESS_BARS: "1"
+        run: python3 lab/code/lab/a85/kaggle_kernel_counts/a85_counts_run_job.py collect "$SHA"

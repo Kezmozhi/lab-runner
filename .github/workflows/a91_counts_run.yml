@@ -1,0 +1,77 @@
+name: A91 counts-only gate (Kaggle; inputs only)
+# Amendment 91, 8.1. Fills the three placeholders of code/lab/a91/kaggle_kernel_counts/a91_counts_gate_run.py of the lab commit given and starts that private
+# kernel. No outcome is read. The kernel ends at once when a result exists on the private archive; the result goes only there.
+#   push      packs the snapshot, stores it on the private archive, starts the kernel
+#   status    the kernel's state in one word
+# This log is public: never a stock, a day, a number of the result or a key. Research only, not trading advice.
+on:
+  workflow_dispatch:
+    inputs:
+      commit: { description: "commit on the lab's checkpoint1 (40 hex)", required: true }
+      action: { description: "push or status", required: true, default: status }
+permissions:
+  contents: read
+concurrency:
+  group: a91-counts
+  cancel-in-progress: false
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      SHA: ${{ inputs.commit }}
+      ACT: ${{ inputs.action }}
+      K: kareemelsheikh2026/lab-a91-counts-gate
+      KAGGLE_USERNAME: ${{ secrets.KAGGLE_USERNAME }}
+      KAGGLE_KEY: ${{ secrets.KAGGLE_KEY }}
+      KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
+    steps:
+      - name: Check the inputs
+        run: |
+          printf '%s' "$SHA" | grep -qE '^[0-9a-f]{40}$' || { echo "::error::commit must be 40 hex"; exit 1; }
+          case "$ACT" in push|status) ;; *) echo "::error::action must be push or status"; exit 1;; esac
+      - uses: actions/checkout@v4
+        if: inputs.action == 'push'
+        with:
+          repository: Kemo-Stock/microcap-signal-lab-data
+          ref: ${{ inputs.commit }}
+          token: ${{ secrets.LAB_REPO_TOKEN }}
+          path: lab
+          persist-credentials: false
+      - run: pip install --quiet --upgrade kaggle huggingface_hub
+      - name: State
+        id: st
+        run: |
+          s=$(kaggle kernels status "$K" 2>&1 | grep -oiE "RUNNING|QUEUED|COMPLETE|ERROR|CANCEL[A-Z_]*|not found|403|404" | head -1 || true)
+          echo "state: ${s:-unknown}"
+          echo "s=$(echo "$s" | tr a-z A-Z)" >> "$GITHUB_OUTPUT"
+      - name: Start
+        if: inputs.action == 'push' && steps.st.outputs.s != 'RUNNING' && steps.st.outputs.s != 'QUEUED'
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          HF_HUB_DISABLE_PROGRESS_BARS: "1"
+        run: |
+          python3 - <<'P'
+          import gzip, hashlib, os, shutil, subprocess, sys
+          from huggingface_hub import HfApi
+          c, lab, repo = os.environ["SHA"], "lab", "Kemo2026/microcap-research-archive"
+          api = HfApi(token=os.environ["HF_TOKEN"])
+          files = set(api.list_repo_files(repo, repo_type="dataset"))
+          if any(f.startswith("a91_counts_gate/") and f.endswith("a91_counts_gate.json") for f in files):
+              sys.exit("a result exists: nothing is started")
+          tar = subprocess.run(["git", "-C", lab, "archive", "--format=tar", c, "code/lab", "prereg", "docs/a91_td_lists.csv.gz", "docs/a91_td_lists.json", "docs/a72_stage5_dev", "docs/a72_stage5_seen"], capture_output=True, check=True).stdout
+          data, path = gzip.compress(tar, mtime=0), "code_snapshots/%s.tar.gz" % c
+          if path in files:
+              sys.exit("a snapshot of this commit exists: it is not replaced")
+          api.upload_file(path_or_fileobj=data, path_in_repo=path, repo_id=repo, repo_type="dataset", commit_message="a91 counts gate: code snapshot " + c[:12])
+          has = any(os.path.exists(os.path.join(lab, "docs", "a87_result" + e)) for e in (".json", ".md"))
+          here, k = os.path.join(lab, "code", "lab", "a91", "kaggle_kernel_counts"), os.path.join(os.environ["RUNNER_TEMP"], "k")
+          os.makedirs(k); shutil.copy(os.path.join(here, "kernel-metadata.json"), k)
+          src = open(os.path.join(here, "a91_counts_gate_run.py")).read()
+          for a, b in (("__COMMIT__", c), ("__SNAPSHOT_SHA256__", hashlib.sha256(data).hexdigest()), ("__A87_RESULT_ON_CHECKPOINT1__", "yes" if has else "no")):
+              if src.count(a) != 1:
+                  sys.exit("a placeholder is not there once")
+              src = src.replace(a, b)
+          open(os.path.join(k, "a91_counts_gate_run.py"), "w").write(src)
+          P
+          kaggle kernels push -p "$RUNNER_TEMP/k" 2>&1 | grep -oE "successfully pushed|error.*" | head -3

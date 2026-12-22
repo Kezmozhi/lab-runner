@@ -1,16 +1,18 @@
-name: A101 final Reddit test (Kaggle)
+name: A101 and A103, the last Reddit tests (Kaggle)
 # Amendment 101: twelve plain-rule Reddit signals against the Day rows, control D-XT. Work: code/kaggle/bundle_a101.py and code/lab/a101 of the lab commit
 # given; refused unless the amendment is frozen. No model is trained and no text, name or stock is printed.
 #   rehearse  inputs and checks only, no test
 #   run       the ONE run; the job refuses when its result file exists
+#   recompute (A101 only) a separate program computes the main values again
 #   collect   the state and the one public result line (a word and counts)
 # This log is public: never a stock, a day, a log line or a key. Research only, not trading advice.
 on:
   workflow_dispatch:
     inputs:
       commit: { description: "lab commit that holds the frozen amendment 101 (40 hex)", required: true }
-      kernel: { description: "for collect: rehearse or run", required: false, default: rehearse }
-      action: { description: "rehearse, run or collect", required: true }
+      kernel: { description: "for collect: rehearse, run or recompute", required: false, default: rehearse }
+      test: { description: "a101 or a103", required: false, default: a101 }
+      action: { description: "rehearse, run, recompute or collect", required: true }
 permissions:
   contents: read
 concurrency:
@@ -23,14 +25,16 @@ jobs:
     env:
       SHA: ${{ inputs.commit }}
       ACT: ${{ inputs.action }}
-      K: kareemelsheikh2026/lab-a101-reddit-${{ inputs.action == 'collect' && inputs.kernel || inputs.action }}
+      K: kareemelsheikh2026/lab-${{ inputs.test }}-reddit-${{ inputs.action == 'collect' && inputs.kernel || inputs.action }}
       KIND: ${{ inputs.kernel }}
+      TEST: ${{ inputs.test }}
     steps:
       - name: Check the inputs
         run: |
           printf '%s' "$SHA" | grep -qE '^[0-9a-f]{40}$' || { echo "::error::commit must be 40 hex"; exit 1; }
-          case "$ACT" in rehearse|run|collect) ;; *) echo "::error::action must be rehearse, run or collect"; exit 1;; esac
-          case "$KIND" in rehearse|run) ;; *) echo "::error::kernel must be rehearse or run"; exit 1;; esac
+          case "$TEST" in a101|a103) ;; *) echo "::error::test must be a101 or a103"; exit 1;; esac
+          case "$ACT" in rehearse|run|recompute|collect) ;; *) echo "::error::action must be rehearse, run, recompute or collect"; exit 1;; esac
+          case "$KIND" in rehearse|run|recompute) ;; *) echo "::error::kernel must be rehearse or run"; exit 1;; esac
       - uses: actions/checkout@v4
         if: inputs.action != 'collect'
         with:
@@ -56,14 +60,17 @@ jobs:
           python3 - <<'P'
           import os, sys
           from huggingface_hub import HfApi
-          f = [x for x in HfApi(token=os.environ["HF_TOKEN"]).list_repo_files("Kemo2026/microcap-research-archive", repo_type="dataset") if x.startswith("a101_reddit_final_v1/")]
+          D = {"a101": "a101_reddit_final_v1/", "a103": "a103_reddit_traps_v1/"}[os.environ["TEST"]]
+          f = [x for x in HfApi(token=os.environ["HF_TOKEN"]).list_repo_files("Kemo2026/microcap-research-archive", repo_type="dataset") if x.startswith(D)]
           print("files in the folder: %d" % len(f))
-          if "a101_reddit_final_v1/result.json" in f:
+          if os.environ["ACT"] == "recompute" and D + "result.json" not in f:
+              sys.exit("no result to recompute")
+          if os.environ["ACT"] != "recompute" and D + "result.json" in f:
               sys.exit("the one run is done")
-          if os.environ["ACT"] == "run" and "a101_reddit_final_v1/rehearsal.json" not in f:
+          if os.environ["ACT"] == "run" and D + "rehearsal.json" not in f:
               sys.exit("no rehearsal record")
           P
-          python3 lab/code/kaggle/bundle_a101.py "$SHA" "$ACT" "$RUNNER_TEMP/k"
+          python3 lab/code/kaggle/bundle_$TEST.py "$SHA" "$ACT" "$RUNNER_TEMP/k"
           kaggle kernels push -p "$RUNNER_TEMP/k" 2>&1 | grep -oE "successfully pushed|error.*" | head -3
       - name: State and result line
         if: inputs.action == 'collect'

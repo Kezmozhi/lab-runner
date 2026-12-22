@@ -1,0 +1,62 @@
+name: A86 Part B registered run (Kaggle)
+# Started by hand only.
+# The work is done by code/lab/a86/kaggle_kernel_run/a86_run_job.py of the lab commit given (tests: code/lab/a86/tests/test_partb_*.py).
+#   plan      which trades the direction check needs; prints the plan's SHA-256 (input of a86_direction.yml). No trade, no outcome
+#   rehearse  every gate and every loader, then the measurement on made-up bars: no mark, no outcome. Needs the manifest hash that a86_direction.yml printed
+#   push      the ONE run; refused until erratum 2 is frozen and a rehearsal of the same commit, snapshot and manifest has passed, and once a mark or a result exists
+#   collect   the state and one line: a word, counts, the plan's hash; the log of a session that failed goes to the private lab branch a86-partb-run-logs
+# This log is public: never a stock, a day, a log line or a key. Research only, not trading advice.
+on:
+  workflow_dispatch:
+    inputs:
+      commit: { description: "lab commit (40 hex)", required: true }
+      action: { description: "plan, rehearse, push or collect", required: true, default: collect }
+      manifest: { description: "SHA-256 of the trades' manifest (rehearse and push), else none", required: false, default: none }
+      first_push: { description: "1 only for the very first start of this kernel", required: false, default: "0" }
+permissions:
+  contents: read
+concurrency:
+  group: a86-run
+  cancel-in-progress: false
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      SHA: ${{ inputs.commit }}
+      ACT: ${{ inputs.action }}
+      MAN: ${{ inputs.manifest }}
+      A86_FIRST_PUSH: ${{ inputs.first_push }}
+    steps:
+      - name: Check the inputs
+        run: |
+          printf '%s' "$SHA" | grep -qE '^[0-9a-f]{40}$' || { echo "::error::commit must be 40 hex"; exit 1; }
+          case "$ACT" in plan|rehearse|push|collect) ;; *) echo "::error::action must be plan, rehearse, push or collect"; exit 1;; esac
+          printf '%s' "$MAN" | grep -qE '^(none|[0-9a-f]{64})$' || { echo "::error::manifest must be none or 64 hex"; exit 1; }
+      - uses: actions/checkout@v4
+        with:
+          repository: Kemo-Stock/microcap-signal-lab-data
+          ref: ${{ inputs.commit }}
+          token: ${{ secrets.LAB_REPO_TOKEN }}
+          path: lab
+          persist-credentials: false
+      - run: pip install --quiet --upgrade kaggle huggingface_hub
+      - name: Start (plan, rehearse or push)
+        if: inputs.action != 'collect'
+        env:
+          KAGGLE_USERNAME: ${{ secrets.KAGGLE_USERNAME }}
+          KAGGLE_KEY: ${{ secrets.KAGGLE_KEY }}
+          KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          HF_HUB_DISABLE_PROGRESS_BARS: "1"
+        run: python3 lab/code/lab/a86/kaggle_kernel_run/a86_run_job.py start "$ACT" "$SHA" "$MAN"
+      - name: Collect
+        if: inputs.action == 'collect'
+        env:
+          KAGGLE_USERNAME: ${{ secrets.KAGGLE_USERNAME }}
+          KAGGLE_KEY: ${{ secrets.KAGGLE_KEY }}
+          KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          LAB_REPO_TOKEN: ${{ secrets.LAB_REPO_TOKEN }}
+          HF_HUB_DISABLE_PROGRESS_BARS: "1"
+        run: python3 lab/code/lab/a86/kaggle_kernel_run/a86_run_job.py collect "$SHA"

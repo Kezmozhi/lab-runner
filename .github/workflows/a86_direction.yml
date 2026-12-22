@@ -1,0 +1,46 @@
+name: A86 Part B, trades for the direction check (Alpaca SIP; inputs only)
+# Started by hand only.
+# Runs code/lab/a86/fetch_trades.py of the lab commit given. The plan (which stocks, days and seconds) is on the private archive: the kernel's action "plan" of
+# a86_run.yml writes it and prints its SHA-256. The trades and a manifest go to a86_direction_v1/<plan>/ on the private archive; the manifest's SHA-256 printed here is
+# the input of "rehearse" and "push". At most 50 Alpaca calls a minute, pages of 10,000 trades. A stopped run goes on from its last stored part when started again.
+# Start it outside the live jobs' windows. This log is public: counts and hashes only, never a ticker, a day, a price or a key. Research only, not trading advice.
+on:
+  workflow_dispatch:
+    inputs:
+      commit: { description: "lab commit (40 hex)", required: true }
+      plan: { description: "SHA-256 of the plan (64 hex)", required: true }
+permissions:
+  contents: read
+concurrency:
+  group: a86-direction
+  cancel-in-progress: false
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 330
+    env:
+      SHA: ${{ inputs.commit }}
+      PLAN: ${{ inputs.plan }}
+    steps:
+      - name: Check the inputs
+        run: |
+          printf '%s' "$SHA" | grep -qE '^[0-9a-f]{40}$' || { echo "::error::commit must be 40 hex"; exit 1; }
+          printf '%s' "$PLAN" | grep -qE '^[0-9a-f]{64}$' || { echo "::error::plan must be 64 hex"; exit 1; }
+      - uses: actions/checkout@v4
+        with:
+          repository: Kemo-Stock/microcap-signal-lab-data
+          ref: ${{ inputs.commit }}
+          token: ${{ secrets.LAB_REPO_TOKEN }}
+          path: lab
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: pip install --quiet pyarrow huggingface_hub
+      - name: Fetch and store
+        env:
+          ALPACA_KEY_ID: ${{ secrets.ALPACA_KEY_ID }}
+          ALPACA_SECRET: ${{ secrets.ALPACA_SECRET }}
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          HF_HUB_DISABLE_PROGRESS_BARS: "1"
+        run: python3 -I lab/code/lab/a86/fetch_trades.py "$PLAN"

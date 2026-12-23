@@ -5,15 +5,21 @@ name: Contract clocks pilot (SEC filings into the private archive; by hand only)
 #   fetch     the filings of the sample from the SEC, 8 requests a second at most, SEC contact from the secret SEC_USER_AGENT; a stopped run goes on when started again
 #   extract   the clauses by rules, from the stored files; asks the SEC nothing
 #   collect   one ledger and the files for the hand check
-# part: 0 is all, 1 to 3 a third of the sample each (fetch and extract). Everything is written to contract_clocks/pilot_v1/ of the private archive, add-only.
+# The model reader (docs/contract_clocks/reader_v1_2026-12-24.md in the lab), cc_reader_job.py; the open models themselves run on Kaggle (kaggle_models.yml, model-contracts):
+#   reader_candidates  the paragraphs to ask about, from the stored texts     reader_bakeoff  the paragraphs of the two hand checks
+#   reader_groq        the bake-off set through Groq's free plan, a day's limit at a time; the only step with that key
+#   reader_compare     each model's reading beside the checked rows, and what it cost     reader_choose  the model, once
+#   reader_collect     the ledger and the files of the deciding hand check
+# part: 0 is all, 1 to 3 a third of the sample each (fetch, extract, reader_candidates). Everything is written to contract_clocks/pilot_v1/ of the private archive, add-only.
 # This log is public: a word and counts; never a ticker, a day, a price, a line of a filing, the contact or a key. A failed step's log goes to the private lab
 # branch contract-clocks-logs. Research only, not trading advice.
 on:
   workflow_dispatch:
     inputs:
       commit: { description: "lab commit (40 hex)", required: true }
-      action: { description: "plan, fetch, extract or collect", required: true, default: collect }
-      part: { description: "0 = all; 1, 2 or 3 = one third (fetch, extract)", required: false, default: "0" }
+      action: { description: "plan, fetch, extract, collect, or reader_candidates, _bakeoff, _groq, _compare, _choose, _collect", required: true, default: collect }
+      part: { description: "0 = all; 1, 2 or 3 = one third (fetch, extract, reader_candidates)", required: false, default: "0" }
+      model: { description: "reader_choose only: the key of the chosen model", required: false, default: "-" }
 permissions:
   contents: read
 concurrency:
@@ -27,12 +33,14 @@ jobs:
       SHA: ${{ inputs.commit }}
       ACT: ${{ inputs.action }}
       PART: ${{ inputs.part }}
+      MODEL: ${{ inputs.model }}
     steps:
       - name: Check the inputs
         run: |
           printf '%s' "$SHA" | grep -qE '^[0-9a-f]{40}$' && [ "${#SHA}" = 40 ] || { echo "::error::commit must be 40 hex"; exit 1; }
-          case "$ACT" in plan|fetch|extract|collect) ;; *) echo "::error::action must be plan, fetch, extract or collect"; exit 1;; esac
+          case "$ACT" in plan|fetch|extract|collect|reader_candidates|reader_bakeoff|reader_groq|reader_compare|reader_choose|reader_collect) ;; *) echo "::error::the action is not known"; exit 1;; esac
           case "$PART" in 0|1|2|3) ;; *) echo "::error::part must be 0, 1, 2 or 3"; exit 1;; esac
+          case "$MODEL" in -|qwen4-35b-a3b-iq3xxs|gemma-4-26b-a4b-q4kxl) ;; *) echo "::error::the model is not known"; exit 1;; esac
       - uses: actions/checkout@v4
         with:
           repository: Kemo-Stock/microcap-signal-lab-data
@@ -46,7 +54,7 @@ jobs:
           python-version: "3.13"
       - run: pip install --quiet pandas pyarrow requests huggingface_hub
       - name: Plan, extract or collect (no SEC request)
-        if: inputs.action != 'fetch'
+        if: inputs.action != 'fetch' && !startsWith(inputs.action, 'reader_')
         env:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
           HF_HUB_DISABLE_PROGRESS_BARS: "1"
@@ -64,6 +72,16 @@ jobs:
           export CC_LOG="$RUNNER_TEMP/cc.log"
           [ "$(git -C lab rev-parse HEAD)" = "$SHA" ] || { echo "::error::the checkout is not at the commit"; exit 1; }
           python3 -I lab/code/lab/contract_clocks/cc_job.py fetch "$SHA" "$PART" 2>> "$CC_LOG"
+      - name: Reader step (no SEC request)
+        if: startsWith(inputs.action, 'reader_')
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          GROQ_API_KEY: ${{ inputs.action == 'reader_groq' && secrets.GROQ_API_KEY || '' }}
+          HF_HUB_DISABLE_PROGRESS_BARS: "1"
+        run: |
+          export CC_LOG="$RUNNER_TEMP/cc.log"
+          [ "$(git -C lab rev-parse HEAD)" = "$SHA" ] || { echo "::error::the checkout is not at the commit"; exit 1; }
+          python3 -I lab/code/lab/contract_clocks/cc_reader_job.py "$ACT" "$SHA" "$PART" "$MODEL" 2>> "$CC_LOG"
       - name: A failed step's log goes to the private lab branch
         if: failure()
         env:

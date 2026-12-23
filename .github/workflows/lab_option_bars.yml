@@ -49,7 +49,7 @@ jobs:
         env:
           DAY: ${{ inputs.day }}
         run: |
-          python3 -I - > /tmp/pairs.txt <<'PY'
+          python3 -I - > /tmp/pairs_raw.txt <<'PY'
           import os, sys
           sys.path.insert(0, "live-code/code/collect/alpaca")
           import alp_common as AC
@@ -60,10 +60,13 @@ jobs:
           for day in days:
               nxt = [d for d in ss if d > day]
               if day in ss and nxt:
-                  print(day, nxt[0])
+                  print("PAIR", day, nxt[0])
               else:
                   print("skipped %s: not a session, or its next session has not closed" % day, file=sys.stderr)
           PY
+          # the data client also writes its own log lines to stdout (22 Dec: "limiter: live-job window" was read as a date), so only PAIR lines count
+          sed -n 's/^PAIR //p' /tmp/pairs_raw.txt > /tmp/pairs.txt
+          grep -v '^PAIR ' /tmp/pairs_raw.txt || true
           [ -s /tmp/pairs.txt ] || { echo "nothing to pull"; exit 1; }
           while read D0 D1; do
             echo "session $D0 (folder ${D0}_${D1})"

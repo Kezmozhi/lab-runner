@@ -2,14 +2,15 @@ name: A106, the early spark, rehearsal and read (Kaggle)
 # Amendment 106. Work: code/kaggle/bundle_a106.py and code/lab/a106 of the lab commit given. Started by hand only.
 #   rehearse  every check before the read, on the real files; no touch of an event is computed and no mark is made
 #   run       the ONE read; refused without a rehearsal record of that code, while the text is a draft, and once a mark or a result exists
+#   recompute after the read: the result made again by a program of its own (code/lab/a106/a106_recompute.py); it refuses while there is no result. Its commit is not the run's
 #   collect   the state and the one public result line (a word, counts and hashes)
 # This log is public: never a stock, a day, a price, an effect, a log line or a key. Research only, not trading advice.
 on:
   workflow_dispatch:
     inputs:
-      commit: { description: "lab commit (40 hex)", required: true }
-      action: { description: "rehearse, run or collect", required: true, default: collect }
-      kernel: { description: "for collect: rehearse or run", required: false, default: rehearse }
+      commit: { description: "lab commit (40 hex); the same one for rehearse and run, its own for recompute", required: true }
+      action: { description: "rehearse, run, recompute or collect", required: true, default: collect }
+      kernel: { description: "for collect: rehearse, run or recompute", required: false, default: rehearse }
 permissions:
   contents: read
 concurrency:
@@ -31,8 +32,8 @@ jobs:
       - name: Check the inputs
         run: |
           printf '%s' "$SHA" | grep -qE '^[0-9a-f]{40}$' || { echo "::error::commit must be 40 hex"; exit 1; }
-          case "$ACT" in rehearse|run|collect) ;; *) echo "::error::action must be rehearse, run or collect"; exit 1;; esac
-          case "$KIND" in rehearse|run) ;; *) echo "::error::kernel must be rehearse or run"; exit 1;; esac
+          case "$ACT" in rehearse|run|recompute|collect) ;; *) echo "::error::action must be rehearse, run, recompute or collect"; exit 1;; esac
+          case "$KIND" in rehearse|run|recompute) ;; *) echo "::error::kernel must be rehearse, run or recompute"; exit 1;; esac
       - uses: actions/checkout@v4
         if: inputs.action != 'collect'
         with:
@@ -61,6 +62,9 @@ jobs:
           from huggingface_hub import HfApi
           D = "a106_spark_v1/"
           f = [x for x in HfApi(token=os.environ["HF_TOKEN"]).list_repo_files("Kemo2026/microcap-research-archive", repo_type="dataset") if x.startswith(D)]
+          done = D + "a106_result.json" in f or D + "a106_development.json" in f
+          if os.environ["ACT"] == "recompute":
+              sys.exit(None if done else "there is no result yet")
           if D + "a106_result.json" in f or D + "a106_started.json" in f:
               sys.exit("the one read is done or was started")
           if os.environ["ACT"] == "run" and not any(x.startswith(D + "a106_rehearsal_") for x in f):
@@ -72,4 +76,4 @@ jobs:
         if: inputs.action == 'collect' && (steps.st.outputs.s == 'COMPLETE' || steps.st.outputs.s == 'ERROR')
         run: |
           kaggle kernels output "$K" -p "$RUNNER_TEMP/o" > /dev/null 2>&1 || true
-          grep -hoE '^A106_RUN_RESULT \{("[a-z0-9_]+": ("[A-Z_]+"|"[0-9a-f]{64}"|[0-9.]+)(, )?)+\}$' "$RUNNER_TEMP/o/a106_public.txt" || echo "no public line"
+          grep -hoE '^A106_(RUN|RECOMPUTE)_RESULT \{("[a-z0-9_]+": ("[A-Z_]+"|"[0-9a-f]{64}"|[0-9.]+)(, )?)+\}$' "$RUNNER_TEMP/o/a106_public.txt" || echo "no public line"

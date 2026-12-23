@@ -14,7 +14,7 @@ def chk(name, got, want):
 
 class Fake:
     """what each job leaves behind: only a good run leaves it"""
-    def __init__(self): self.log, self.feeds, self.saved, self.runs, self.arch, self.jobs, self.broken = [], {}, [], {}, set(), [], False
+    def __init__(self): self.log, self.feeds, self.saved, self.runs, self.arch, self.broken = [], {}, [], {}, set(), False
     def _ok(self):
         if self.broken: raise OSError("no answer")
     def lab_file(self, branch, path):
@@ -29,12 +29,11 @@ class Fake:
         return [{"commit": {"message": m, "committer": {"date": o.iso(t)}}} for t, b, p, m in self.saved if b == branch and p.startswith(path) and since <= t <= until]
     def runner_runs(self, wf): self._ok(); return self.runs.get(wf, [])
     def archive_has(self, path): self._ok(); return path in self.arch
-    def run_jobs(self, i): self._ok(); return self.jobs
     # ---- one run of a job, from t0 to t1
-    def work(self, job, t0, t1, good=True, title="x"):
-        wf = {"option_bars": "lab_option_bars.yml", "refill": "lab_refill.yml"}.get(job)
+    def work(self, job, t0, t1, good=True, title="x", event="workflow_dispatch"):
+        wf = {"option_bars": "lab_option_bars.yml", "refill": "lab_refill.yml", "stock2": "stock2_facts.yml"}.get(job)
         if wf:
-            self.runs.setdefault(wf, []).insert(0, {"conclusion": "success" if good else "failure", "display_title": title, "created_at": o.iso(t0),
+            self.runs.setdefault(wf, []).insert(0, {"conclusion": "success" if good else "failure", "display_title": title, "event": event, "created_at": o.iso(t0),
                                                     "run_started_at": o.iso(t0), "updated_at": o.iso(t1)})
         if job == "intake":
             s = o.last_closed_session(t0).isoformat()
@@ -95,11 +94,35 @@ f = Fake(); f.work("option_bars", at(22, 7, 53), at(22, 8, 0), title="Lab option
 chk("option bars: a start by hand for chosen days does not block", go("option_bars", at(22, 14, 24), f), True)
 f = Fake(); f.work("refill", at(22, 7, 53), at(22, 7, 57)); f.arch.clear()
 chk("refill: a good run whose 5-minute file is missing does not block", go("refill", at(22, 14, 39), f), True)
-f = Fake(); f.jobs = [{"name": "once / check", "conclusion": "success"}, {"name": "refresh", "conclusion": "skipped"}]
-os.environ["TRIGGER_RUN_ID"] = "1"
-chk("stock2: ends when the weekly inputs had nothing to do", go("stock2", at(19, 15, 0), f), False)
-f.jobs[1]["conclusion"] = "success"
-chk("stock2: works after a real refresh", go("stock2", at(19, 15, 0), f), True)
+f = Fake(); f.work("refill", at(22, 7, 53), at(22, 7, 57), title="Lab refill and 5-minute top-up (runner), by hand")
+chk("refill: a start by hand with chosen inputs does not block", go("refill", at(22, 14, 39), f), True)
+f = Fake(); f.work("news", at(22, 17, 38, 50), at(22, 17, 39)); f.feeds["globenewswire"] = {"last_ok_utc": o.iso(at(22, 17, 24)), "last_error_utc": o.iso(at(22, 17, 38, 50))}
+chk("news: one failed feed of three: the second start reads again", go("news", at(22, 17, 49), f), True)
+f = Fake(); chk("news: an empty feeds table is not a read", go("news", at(22, 17, 49), f), True)
+for m in ("night-watch by hand: note (x", "night-watch, no reader answered: note (x"):
+    f = Fake(); f.saved = [(at(22, 5, 24), "checkpoint1", "data/live/ops/night_watch", m)]
+    chk("night_watch: does not block: " + m, go("night_watch", at(22, 12, 50), f), True)
+f = Fake(); f.saved = [(at(22, 15, 25), "checkpoint1", "data/live/dossier/2026-12-22.md", "dossier, no reader answered (shadow, not sent")]
+chk("dossier: one that no reader read does not block", go("dossier", at(22, 20, 30), f), True)
+# stock2: Saturday 26 Dec, the weekly inputs saved at 13:55
+f = Fake(); chk("stock2: no weekly inputs yet: works", go("stock2", at(26, 13, 50), f), True)
+f.work("weekly_inputs", at(26, 13, 23), at(26, 13, 55))
+chk("stock2: the first start works", go("stock2", at(26, 13, 56), f), True)
+f.work("stock2", at(26, 13, 56), at(26, 13, 57), good=False, event="workflow_run")
+chk("stock2: a failed first start does not block, though the weekly inputs are saved", go("stock2", at(26, 15, 0), f), True)
+f.work("stock2", at(26, 14, 0), at(26, 14, 9), event="push"); f.work("stock2", at(26, 14, 0), at(26, 14, 9), title="x, by hand")
+chk("stock2: a branch trial or a start by hand for a part does not block", go("stock2", at(26, 15, 0), f), True)
+f.work("stock2", at(26, 15, 0), at(26, 15, 9), event="workflow_run")
+chk("stock2: ends after a good run", go("stock2", at(26, 16, 0), f), False)
+f.work("weekly_inputs", at(26, 17, 0), at(26, 17, 30))
+chk("stock2: works again after a newer save of the inputs", go("stock2", at(26, 17, 31), f), True)
+f = Fake(); f.work("stock2", at(26, 13, 50), at(26, 13, 59)); f.work("weekly_inputs", at(26, 13, 23), at(26, 13, 55))
+chk("stock2: a run that began before the save does not count", go("stock2", at(26, 14, 0), f), True)
+S = [at(26, 13, 55)]
+chk("guard: stock2 is left to GitHub's own event at first", g.follow(at(26, 13, 58), S, []), [])
+chk("guard: no run followed: it starts stock2", g.follow(at(26, 14, 8), S, [at(19, 14, 25)]), [g.STOCK2])
+chk("guard: a run followed: nothing", g.follow(at(26, 14, 8), S, [at(26, 13, 56)]), [])
+chk("guard: no save, or an old one: nothing", (g.follow(at(26, 14, 8), [], []), g.follow(at(27, 14, 8), S, [])), ([], []))
 chk("an unknown job runs", go("nothing", at(19, 15, 0), f), True)
 # wiring: every gated workflow asks once.yml first, its real job needs the answer and runs when the answer is missing; every other job of the
 # guard's table is one that checks for itself or goes on where it stopped
@@ -114,6 +137,12 @@ for p in glob.glob(os.path.join(wf_dir, "*.yml")):
     chk(j + ": the real job waits for the answer", "    needs: once\n    if: ${{ !cancelled() && needs.once.outputs.go != 'false' }}\n" in t, True)
     chk(j + ": one start at a time", "\nconcurrency:\n" in t and "cancel-in-progress: false" in t, True)
     chk(j + ": known to once.py", j in o.CHECKS, True)
+# every input that chooses a part must be in the run's name (once.py reads it there); a new input without it fails here
+for w in ("lab_refill.yml", "lab_option_bars.yml", "stock2_facts.yml"):
+    t = open(os.path.join(wf_dir, w)).read()
+    inputs = set(re.findall(r"^      (\w+):", t[t.index("    inputs:\n"):t.index("\npermissions:")], re.M)) - {"force"}
+    name = re.search(r"^run-name: .*$", t, re.M).group(0)
+    chk(w + ": every input is in the run-name", {i for i in inputs if "inputs." + i not in name}, set())
 chk("every check is wired", sorted(gated.values()), sorted(o.CHECKS))
 SELF = {"lab_web_nightly.yml", "catalyst_csv_mirror.yml", "kaggle_chain.yml", "lab_minute_history.yml", "model_tagger_daily.yml"}
 chk("every job of the guard is gated or checks itself", {x[0][7:] for x in g.SLOTS + g.EVERY if x[0].startswith("runner:")} - set(gated) - SELF, set())

@@ -75,9 +75,12 @@ jobs:
         if: always() && steps.gate.outputs.go == 'true'
         run: |
           git config user.name "lab-bot"; git config user.email "lab-bot@users.noreply.github.com"
+          # (23 Dec 2026) only "dossier (shadow" counts as the slot's work for once.py: not a dossier with filings of which no reader read one
+          m="dossier"
+          if grep -qE "^dossier .* with_filings [1-9][0-9]* read 0$" "$RUNNER_TEMP/dossier.log"; then m="dossier, no reader answered"; fi
           git add data/live/dossier || true
           if git diff --cached --quiet; then echo "no new dossier"; exit 0; fi
-          git commit -qm "dossier (shadow, not sent; lab-runner; research only)"
+          git commit -qm "$m (shadow, not sent; lab-runner; research only)"
           for i in 1 2 3 4; do
             if git pull --rebase -q origin checkpoint1 && git push -q origin HEAD:checkpoint1; then exit 0; fi
             git rebase --abort 2>/dev/null || true; sleep $((10 * i))

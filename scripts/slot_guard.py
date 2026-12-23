@@ -48,6 +48,39 @@ EVERY = [
     ("runner:catalyst_csv_mirror.yml", range(0, 24), WD, 25),
     ("runner:kaggle_chain.yml", range(0, 24), (0, 1, 2, 3, 4, 5, 6), 420),
 ]
+# the stock page facts follow the weekly inputs by GitHub's workflow_run event, which may not fire when this guard started those (its GITHUB_TOKEN). So
+# when the inputs are saved and no run followed within AFTER_MIN minutes, the guard starts it; a second start ends at once (once.yml)
+STOCK2, AFTER_MIN = "runner:stock2_facts.yml", 5
+WEEKLY_SAVE = "commits?sha=checkpoint1&path=data/live/slow_inputs.parquet&per_page=10&since="
+STARTS = ("schedule", "workflow_dispatch", "workflow_run")       # a run by a push to a branch is a trial, not a slot's run
+
+
+def follow(now, saves, runs):
+    """[STOCK2] when the newest save of the weekly inputs is AFTER_MIN minutes to MAX_AGE_H hours old and no run of it started since"""
+    t = max(saves, default=None)
+    if t is None or not AFTER_MIN <= (now - t).total_seconds() / 60.0 <= MAX_AGE_H * 60 or any(c >= t for c in runs):
+        return []
+    return [STOCK2]
+
+
+def utc(s):
+    return dt.datetime.strptime(s, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=dt.timezone.utc)
+
+
+def follow_read(now, token, rtoken):
+    """follow() from the lab's commits and this repo's run list; an unreadable answer starts nothing"""
+    if now.weekday() not in (5, 6):
+        return []
+    try:
+        since = (now - dt.timedelta(hours=MAX_AGE_H)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        saves = [utc(c["commit"]["committer"]["date"]) for c in _api(WEEKLY_SAVE + since, token) if c["commit"]["message"].startswith("Spike Radar weekly inputs")]
+        if not saves:
+            return []
+        js = _api("actions/workflows/%s/runs?per_page=20" % STOCK2[7:], rtoken, repo=RUNNER_REPO)
+        return follow(now, saves, [utc(r["created_at"]) for r in js["workflow_runs"] if r["event"] in STARTS and "by hand" not in (r.get("display_title") or "")])
+    except Exception as e:
+        print("could not check the stock page facts: %s" % type(e).__name__)
+        return []
 
 
 def last_tick(now):
@@ -125,6 +158,7 @@ def main(argv):
             runs[wf] = [now]              # unknown is not missed: never dispatch this one on a failed read; the others are still checked
     todo = missed(now, SLOTS, runs)
     todo += [w for w in overdue(now, EVERY, runs) if w not in todo]
+    todo += follow_read(now, token, rtoken)
     print("%s UTC: missed slots -> %s" % (now.strftime("%Y-%m-%d %H:%M"), todo or "none"))
     for wf in todo:
         if dry:

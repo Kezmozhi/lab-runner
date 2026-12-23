@@ -6,6 +6,8 @@ name: Spike Radar weekly inputs (runner)
 #  - the Shariah screen always runs: the lab's budget guard pauses it for the lab account's minutes, not this one's;
 #  - radar.json is published to the lab repo's radar-data branch (ci_commit_publish.sh is pointed at the lab repo in this run's copy);
 #  - no step-timings row (the lab's budget guard counts the lab account's minutes only).
+# (23 Dec 2026) once.yml takes the commit of the inputs on checkpoint1 as "saved". radar.json is published after that commit: when only the publishing
+# failed, a second start ends at once, so run this by hand with "force" ticked.
 # Research only, not trading advice.
 on:
   schedule:

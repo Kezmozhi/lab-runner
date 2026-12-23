@@ -6,7 +6,7 @@ Only records that exist already are read: the intake log's session, the saved fi
 this repo's own run list (the guard's record). A failed first start leaves no such record, so it never blocks the second one.
 Anything unreadable or unexpected = "not saved" = the job runs (a missed day is worse than a repeated one).
 Slots come from slot_guard.SLOTS (one table). Prints words, times and counts only: this repo's logs are public.
-usage: once.py JOB   (env LAB_REPO_TOKEN, GITHUB_TOKEN, HF_TOKEN, FORCE, TRIGGER_RUN_ID; writes go=true|false to GITHUB_OUTPUT)"""
+usage: once.py JOB   (env LAB_REPO_TOKEN, GITHUB_TOKEN, HF_TOKEN, FORCE; writes go=true|false to GITHUB_OUTPUT)"""
 import csv, datetime as dt, io, json, os, sys, time, urllib.error, urllib.parse, urllib.request
 from zoneinfo import ZoneInfo
 
@@ -101,10 +101,11 @@ def intake(now, io_):
 
 
 def news(now, io_):
-    """one good read of any feed since the Worker's last tick. The guard's own start comes right after a tick, so it always reads"""
+    """a good read of EVERY feed since the Worker's last tick: when one failed, a second start reads again. The guard's own start comes right after a
+    tick, so it always reads"""
     t = SG.last_tick(now)
     feeds = json.loads(io_.lab_file("news-state", "data/news_first_seen/state.json")).get("feeds", {})
-    return any(f.get("last_ok_utc") and t <= stamp(f["last_ok_utc"]) <= now for f in feeds.values()), "a read since %s" % iso(t)
+    return bool(feeds) and all(f.get("last_ok_utc") and t <= stamp(f["last_ok_utc"]) <= now for f in feeds.values()), "a read of every feed since %s" % iso(t)
 
 
 def committed(job, now, io_):
@@ -117,11 +118,12 @@ def committed(job, now, io_):
     return False, "the saved file of the slot %s" % iso(t)
 
 
-def good_run(wf, now, io_, max_min=None):
-    t = last_slot(wf, now)
-    since = t - dt.timedelta(minutes=SG.LEAD_MIN)
+def good_run(wf, now, io_, max_min=None, after=None):
+    """a run of this workflow for its own slot (never a push from a branch, never one started by hand for a chosen part) that ended well"""
+    t = after or last_slot(wf, now)
+    since = t if after else t - dt.timedelta(minutes=SG.LEAD_MIN)
     for r in io_.runner_runs(wf):
-        if r.get("conclusion") != "success" or HAND in (r.get("display_title") or "") or not since <= stamp(r["created_at"]) <= now:
+        if r.get("conclusion") != "success" or r.get("event") not in SG.STARTS or HAND in (r.get("display_title") or "") or not since <= stamp(r["created_at"]) <= now:
             continue
         if max_min and (stamp(r["updated_at"]) - stamp(r["run_started_at"])).total_seconds() >= max_min * 60:
             continue
@@ -143,9 +145,13 @@ def refill(now, io_):
 
 
 def stock2(now, io_):
-    """it follows the weekly inputs: when that run had nothing to do (its real job was skipped), neither has this one"""
-    jobs = io_.run_jobs(os.environ.get("TRIGGER_RUN_ID") or "")
-    return any(j["name"] == "refresh" and j["conclusion"] == "skipped" for j in jobs), "the weekly inputs run before this one had nothing to do"
+    """it follows the weekly inputs: a good run of its own that started after their newest save of this slot"""
+    branch, path, starts, wf = COMMITS["weekly_inputs"]
+    since = last_slot(wf, now) - dt.timedelta(minutes=SG.LEAD_MIN)
+    saves = [stamp(c["commit"]["committer"]["date"]) for c in io_.lab_commits(branch, path, since, now) if c["commit"]["message"].startswith(starts)]
+    if not saves:
+        return False, "the weekly inputs of this slot"
+    return good_run("stock2_facts.yml", now, io_, after=max(saves))
 
 
 CHECKS = dict({"intake": intake, "news": news, "option_bars": option_bars, "refill": refill, "stock2": stock2},
@@ -180,9 +186,6 @@ class Net:
     def runner_runs(self, wf):
         return json.loads(self._get("https://api.github.com/repos/%s/actions/workflows/%s/runs?per_page=30" % (RUNNER, wf),
                                     os.environ.get("GITHUB_TOKEN")))["workflow_runs"]
-
-    def run_jobs(self, run_id):
-        return json.loads(self._get("https://api.github.com/repos/%s/actions/runs/%d/jobs" % (RUNNER, int(run_id)), os.environ.get("GITHUB_TOKEN")))["jobs"]
 
     def archive_has(self, path):
         a = json.loads(self._get("https://huggingface.co/api/datasets/%s/paths-info/main" % ARCHIVE, os.environ.get("HF_TOKEN"), "application/json",

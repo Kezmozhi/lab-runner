@@ -78,11 +78,17 @@ jobs:
           echo "readers used: $(grep -c '^Reader: ' "$RUNNER_TEMP/nw.log" || true) answers; none: $(grep -c '^Reader: none' "$RUNNER_TEMP/nw.log" || true)"
       - name: Save the note (checkpoint1)
         if: always() && steps.gate.outputs.go == 'true'
+        env:
+          HOURS: ${{ github.event.inputs.hours || '24' }}
         run: |
+          # (23 Dec 2026) only "night-watch note" counts as the slot's work for once.py: not a note that no reader answered, nor other hours by hand
+          all=$(grep -c '^Reader: ' "$RUNNER_TEMP/nw.log" || true); none=$(grep -c '^Reader: none' "$RUNNER_TEMP/nw.log" || true); m="night-watch note"
+          if [ "${all:-0}" -gt 0 ] && [ "$all" = "$none" ]; then m="night-watch, no reader answered: note"; fi
+          if [ "$HOURS" != "24" ]; then m="night-watch by hand: note"; fi
           git config user.name "lab-bot"; git config user.email "lab-bot@users.noreply.github.com"
           git add data/live/ops/night_watch || true
           if git diff --cached --quiet; then echo "no new note"; exit 0; fi
-          git commit -qm "night-watch note (lab-runner; ops only, research only)"
+          git commit -qm "$m (lab-runner; ops only, research only)"
           for i in 1 2 3 4; do
             if git pull --rebase -q origin checkpoint1 && git push -q origin HEAD:checkpoint1; then exit 0; fi
             git rebase --abort 2>/dev/null || true; sleep $((10 * i))

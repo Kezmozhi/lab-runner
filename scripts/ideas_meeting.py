@@ -1,12 +1,13 @@
 """Ideas meeting (23 Dec 2026): free external models each answer one prompt once. Research only, not trading advice.
-Reads studies/ideas_meeting/<meeting>/round<r>_prompt.md from the private archive; writes round<r>/<provider>__<model>.md and round<r>/index.json in
-ONE commit. Up to 4 Groq-hosted and up to 6 OpenRouter ":free" models, one per vendor per provider, Qwen first on both. Never a paid model (any listed
+Reads meeting/<meeting>/round<r>_prompt.md of the PRIVATE lab repo at the commit given (LAB_REPO_TOKEN); writes the answers and index.json to
+studies/ideas_meeting/<meeting>/round<r>/ of the private archive (HF_TOKEN) in ONE commit. Up to 4 Groq-hosted and up to 6 OpenRouter ":free" models, one per vendor per provider, Qwen first on both. Never a paid model (any listed
 price that is not zero is skipped), never the Gemini API: "gemini" ids are refused, Google's vendor is left out on OpenRouter and its provider
 "google-ai-studio" is ignored there, because the free Gemma ids are served by that same API.
 This log is PUBLIC: it prints model ids, status words and counts only; never the prompt, an answer, a header or an exception message.
-env: MEETING, ROUND, HF_TOKEN, GROQ_API_KEY, OPENROUTER_API_KEY (never printed); optional MEETING_MODELS = "groq:<id>,openrouter:<id>:free"."""
+env: MEETING, ROUND, COMMIT, LAB_REPO_TOKEN, HF_TOKEN, GROQ_API_KEY, OPENROUTER_API_KEY (never printed); optional MEETING_MODELS = "groq:<id>,openrouter:<id>:free"."""
 import json, os, re, sys, time, urllib.error, urllib.request
 REPO, RT, ROOT = "Kemo2026/microcap-research-archive", "dataset", "studies/ideas_meeting"
+LAB = "https://api.github.com/repos/Kemo-Stock/microcap-signal-lab-data/contents/"
 BASE = {"groq": "https://api.groq.com/openai/v1", "openrouter": "https://openrouter.ai/api/v1"}
 KEY = {"groq": "GROQ_API_KEY", "openrouter": "OPENROUTER_API_KEY"}
 CAP = {"groq": 4, "openrouter": 6}
@@ -23,19 +24,7 @@ CUT, TRY_S, GAP_S, RETRIES, BUDGET_S = 12000, 120, 3, 3, 780       # after BUDGE
 class Archive:
     def __init__(self, tok):
         from huggingface_hub import HfApi
-        self.tok, self.api = tok, HfApi(token=tok)
-
-    def read(self, path):
-        """text, or None when the file is not in the archive (a network or access failure raises)"""
-        from huggingface_hub import hf_hub_download
-        from huggingface_hub.errors import EntryNotFoundError, LocalEntryNotFoundError
-        try:
-            with open(hf_hub_download(REPO, path, repo_type=RT, token=self.tok), encoding="utf-8") as f:
-                return f.read()
-        except LocalEntryNotFoundError:
-            raise
-        except EntryNotFoundError:
-            return None
+        self.api = HfApi(token=tok)
 
     def write(self, files, msg):
         from huggingface_hub import CommitOperationAdd
@@ -49,6 +38,18 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
 
 
 OPEN = urllib.request.build_opener(NoRedirect)
+
+
+def lab_read(path, commit):
+    """text of one file of the private lab repo at that commit, or None on HTTP 404 (GitHub says the same for no file, no commit and no access)"""
+    req = urllib.request.Request(LAB + path + "?ref=" + commit, headers={
+        "Authorization": "Bearer " + os.environ["LAB_REPO_TOKEN"], "Accept": "application/vnd.github.raw+json", "User-Agent": "lab-ideas-meeting/1"})
+    try:
+        with OPEN.open(req, timeout=60) as r: return r.read().decode("utf-8")
+    except urllib.error.HTTPError as e:
+        e.close()
+        if e.code == 404: return None
+        raise
 
 
 def http(provider, path, body, deadline):
@@ -178,18 +179,19 @@ def plan(deadline):
 
 
 def main(archive=Archive):
-    meeting, rnd = os.environ.get("MEETING", ""), os.environ.get("ROUND", "")
-    if not re.fullmatch(r"[0-9A-Za-z_-]{1,40}", meeting) or rnd not in ("1", "2"):
-        print("refused: meeting must match ^[0-9A-Za-z_-]{1,40}$ and round must be 1 or 2"); return 2
-    if not os.environ.get("HF_TOKEN"):
-        print("skipped: HF_TOKEN not set"); return 0
+    meeting, rnd, commit = (os.environ.get(k, "") for k in ("MEETING", "ROUND", "COMMIT"))
+    if not re.fullmatch(r"[0-9A-Za-z_-]{1,40}", meeting) or rnd not in ("1", "2") or not re.fullmatch(r"[0-9a-f]{40}", commit):
+        print("refused: meeting must match ^[0-9A-Za-z_-]{1,40}$, round must be 1 or 2, commit must be 40 hex"); return 2
+    for k in ("LAB_REPO_TOKEN", "HF_TOKEN"):
+        if not os.environ.get(k):
+            print("skipped: %s not set" % k); return 0
     where = "%s/%s/round%s" % (ROOT, meeting, rnd)
-    try:
-        arc = archive(os.environ["HF_TOKEN"]); prompt = arc.read(where + "_prompt.md")
+    name = "meeting/%s/round%s_prompt.md" % (meeting, rnd)
+    try: prompt = lab_read(name, commit)
     except Exception as e:
-        print("archive read failed: " + type(e).__name__); return 1
+        print("prompt read failed: " + ("HTTP %d" % e.code if isinstance(e, urllib.error.HTTPError) else type(e).__name__)); return 1
     if not prompt or not prompt.strip():
-        print("no prompt for this meeting and round in the archive: nothing to do"); return 0
+        print("missing: " + name); return 0
     deadline, files, index, called = time.monotonic() + BUDGET_S, {}, [], False
     for prov, m, mid, st in plan(deadline):
         txt, sec = "", 0.0
@@ -207,7 +209,7 @@ def main(archive=Archive):
     n = sum(r["status"] == "answered" for r in index)
     if index:
         files[where + "/index.json"] = json.dumps(index, indent=1).encode()
-        try: arc.write(files, "ideas meeting %s round %s: %d answers (research only, not trading advice)" % (meeting, rnd, n))
+        try: archive(os.environ["HF_TOKEN"]).write(files, "ideas meeting %s round %s: %d answers (research only, not trading advice)" % (meeting, rnd, n))
         except Exception as e:
             print("archive write failed: " + type(e).__name__); return 1
     print("IDEAS_MEETING_RESULT " + json.dumps({"meeting": meeting, "round": int(rnd), "answered": n, "failed": len(index) - n}))

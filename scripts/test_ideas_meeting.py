@@ -1,9 +1,10 @@
-"""Tests of ideas_meeting.py: a fake local HTTP server and a fake archive, no outside network. usage: python -m pytest scripts/test_ideas_meeting.py"""
+"""Tests of ideas_meeting.py: a fake local HTTP server (providers and the lab repo's contents) and a fake archive, no outside network. usage: python -m pytest scripts/test_ideas_meeting.py"""
 import http.server, json, os, sys, threading
 import pytest
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import ideas_meeting as im
-PROMPT, ANSWER, KEYS = "PROMPT-SECRET-TEXT", "ANSWER-SECRET-TEXT", {"HF_TOKEN": "hf_fakekey1", "GROQ_API_KEY": "gsk_fakekey2", "OPENROUTER_API_KEY": "sk-or-fakekey3"}
+PROMPT, ANSWER, KEYS = "PROMPT-SECRET-TEXT", "ANSWER-SECRET-TEXT", {"HF_TOKEN": "hf_fakekey1", "LAB_REPO_TOKEN": "ghp_fakekey4", "GROQ_API_KEY": "gsk_fakekey2", "OPENROUTER_API_KEY": "sk-or-fakekey3"}
+SHA = "0123456789abcdef0123456789abcdef01234567"
 
 
 def om(mid, ctx=1000, price="0", **k): return {"id": mid, "context_length": ctx, "pricing": {"prompt": "0", "completion": price}, **k}
@@ -17,9 +18,8 @@ OR = [om("google/gemini-3-flash:free", 9999999), om("google/gemma-4-31b-it:free"
 
 
 class FakeArchive:
-    prompt, commits, boom = PROMPT, [], False
+    commits, boom = [], False
     def __init__(self, tok): assert tok == KEYS["HF_TOKEN"]
-    def read(self, path): self.path = path; return self.prompt
     def write(self, files, msg):
         if self.boom: raise RuntimeError("message with " + KEYS["HF_TOKEN"])
         self.commits.append(files)
@@ -29,6 +29,7 @@ class FakeArchive:
 def lab(monkeypatch):
     class S: pass
     s = S(); s.calls, s.script, s.sleeps, s.groq, s.orl = [], {}, [], GROQ, OR
+    s.lab, s.reads = {"/lab/meeting/2026-12-23/round1_prompt.md?ref=" + SHA: (200, PROMPT)}, []
     class H(http.server.BaseHTTPRequestHandler):
         def log_message(self, *a): pass
         def send(self, code, o, head=()):
@@ -36,6 +37,12 @@ def lab(monkeypatch):
             for h in head: self.send_header(*h)
             self.send_header("Content-Length", str(len(b))); self.end_headers(); self.wfile.write(b)
         def do_GET(self):
+            if self.path.startswith("/lab/"):
+                s.reads.append((self.path, self.headers["Authorization"], self.headers["Accept"]))
+                code, text = s.lab.get(self.path, (404, "Not Found")); b = text.encode()
+                self.send_response(code); self.send_header("Content-Length", str(len(b)))
+                if code == 302: self.send_header("Location", s.url + "/elsewhere")
+                self.end_headers(); self.wfile.write(b); return
             s.calls.append((self.path, self.headers["Authorization"], None)); self.send(200, {"data": s.groq if "groq" in self.path else s.orl})
         def do_POST(self):
             body = json.loads(self.rfile.read(int(self.headers["Content-Length"]))); s.calls.append((self.path, self.headers["Authorization"], body))
@@ -45,8 +52,9 @@ def lab(monkeypatch):
     s.url = "http://127.0.0.1:%d" % srv.server_port
     monkeypatch.setenv("no_proxy", "127.0.0.1"); monkeypatch.setenv("NO_PROXY", "127.0.0.1")
     monkeypatch.setattr(im, "BASE", {p: s.url + "/" + p for p in ("groq", "openrouter")})
+    monkeypatch.setattr(im, "LAB", s.url + "/lab/")
     monkeypatch.setattr(im.time, "sleep", s.sleeps.append)
-    for k, v in {**KEYS, "MEETING": "2026-12-23", "ROUND": "1"}.items(): monkeypatch.setenv(k, v)
+    for k, v in {**KEYS, "MEETING": "2026-12-23", "ROUND": "1", "COMMIT": SHA}.items(): monkeypatch.setenv(k, v)
     monkeypatch.delenv("MEETING_MODELS", raising=False)
     monkeypatch.setattr(FakeArchive, "commits", [])
     s.asked = lambda: [c[2]["model"] for c in s.calls if c[2]]
@@ -75,6 +83,7 @@ def test_never_gemini_never_paid():
 def test_full_run_one_commit_and_requests(lab, capsys):
     assert im.main(FakeArchive) == 0
     out = capsys.readouterr().out.splitlines()
+    assert lab.reads == [("/lab/meeting/2026-12-23/round1_prompt.md?ref=" + SHA, "Bearer ghp_fakekey4", "application/vnd.github.raw+json")]
     assert len(FakeArchive.commits) == 1 and len(FakeArchive.commits[0]) == 11
     assert FakeArchive.commits[0]["studies/ideas_meeting/2026-12-23/round1/openrouter__z-ai_glm-5_free.md"] == ANSWER.encode()
     assert set(index()["qwen/big:free"]) == {"provider", "model", "status", "characters", "seconds"}
@@ -142,16 +151,30 @@ def test_no_time_left_still_commits(lab, monkeypatch):
 @pytest.mark.parametrize("slug,rnd", [("", "1"), ("../x", "1"), ("a b", "1"), ("a\n", "1"), ("a" * 41, "1"), ("$(id)", "1"), ("ok", "3"), ("ok", "")])
 def test_slug_and_round_check(lab, monkeypatch, slug, rnd):
     monkeypatch.setenv("MEETING", slug); monkeypatch.setenv("ROUND", rnd)
-    assert im.main(FakeArchive) == 2 and lab.calls == []
+    assert im.main(FakeArchive) == 2 and lab.calls == [] and lab.reads == []
+
+
+@pytest.mark.parametrize("sha", ["", "main", SHA[:39], SHA + "0", SHA.upper(), SHA + "\n", SHA[:38] + "&x"])
+def test_commit_check(lab, monkeypatch, sha):
+    monkeypatch.setenv("COMMIT", sha)
+    assert im.main(FakeArchive) == 2 and lab.calls == [] and lab.reads == []
+
+
+@pytest.mark.parametrize("code,word", [(401, "HTTP 401"), (500, "HTTP 500"), (302, "HTTP 302")])
+def test_prompt_read_failure_is_not_called_missing(lab, capsys, code, word):
+    lab.lab = {k: (code, PROMPT) for k in lab.lab}
+    assert im.main(FakeArchive) == 1 and lab.calls == [] and capsys.readouterr().out == "prompt read failed: %s\n" % word
 
 
 def test_missing_prompt_and_missing_secrets(lab, monkeypatch, capsys):
-    monkeypatch.setattr(FakeArchive, "prompt", None)
-    assert im.main(FakeArchive) == 0 and lab.calls == [] and len(capsys.readouterr().out.splitlines()) == 1
-    monkeypatch.setattr(FakeArchive, "prompt", PROMPT); monkeypatch.delenv("GROQ_API_KEY")
+    monkeypatch.setenv("ROUND", "2")
+    assert im.main(FakeArchive) == 0 and lab.calls == [] and capsys.readouterr().out == "missing: meeting/2026-12-23/round2_prompt.md\n"
+    monkeypatch.setenv("ROUND", "1"); monkeypatch.delenv("GROQ_API_KEY")
     assert im.main(FakeArchive) == 0 and "skipped: GROQ_API_KEY not set" in capsys.readouterr().out and len(lab.asked()) == 6
     monkeypatch.delenv("HF_TOKEN")
     assert im.main(FakeArchive) == 0 and capsys.readouterr().out == "skipped: HF_TOKEN not set\n"
+    monkeypatch.delenv("LAB_REPO_TOKEN")
+    assert im.main(FakeArchive) == 0 and capsys.readouterr().out == "skipped: LAB_REPO_TOKEN not set\n"
 
 
 @pytest.mark.parametrize("boom", [False, True])

@@ -95,6 +95,10 @@ jobs:
         continue-on-error: true
         working-directory: lab
         run: |
+          # (23 Dec 2026) the newest snapshot is taken after midnight New York, when the day's volatility halts are gone from the feed: first merge the
+          # committed snapshots of the last 6 days (the evening one holds the whole day), then the newest
+          git fetch -q --shallow-since="$(date -u -d '6 days ago' +%Y-%m-%d)" origin checkpoint1 || true
+          python3 -I code/live/ops/halts_refresh.py --live data/live --git-history "$(date -u -d '5 days ago' +%Y-%m-%d)" || true
           python3 -I code/live/ops/halts_refresh.py --live data/live || true
           git config user.name "lab-refill"
           git config user.email "actions@users.noreply.github.com"

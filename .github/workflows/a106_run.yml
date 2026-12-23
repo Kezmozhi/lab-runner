@@ -1,0 +1,75 @@
+name: A106, the early spark, rehearsal and read (Kaggle)
+# Amendment 106. Work: code/kaggle/bundle_a106.py and code/lab/a106 of the lab commit given. Started by hand only.
+#   rehearse  every check before the read, on the real files; no touch of an event is computed and no mark is made
+#   run       the ONE read; refused without a rehearsal record of that code, while the text is a draft, and once a mark or a result exists
+#   collect   the state and the one public result line (a word, counts and hashes)
+# This log is public: never a stock, a day, a price, an effect, a log line or a key. Research only, not trading advice.
+on:
+  workflow_dispatch:
+    inputs:
+      commit: { description: "lab commit (40 hex)", required: true }
+      action: { description: "rehearse, run or collect", required: true, default: collect }
+      kernel: { description: "for collect: rehearse or run", required: false, default: rehearse }
+permissions:
+  contents: read
+concurrency:
+  group: a106-run
+  cancel-in-progress: false
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      SHA: ${{ inputs.commit }}
+      ACT: ${{ inputs.action }}
+      KIND: ${{ inputs.kernel }}
+      K: kareemelsheikh2026/lab-a106-spark-${{ inputs.action == 'collect' && inputs.kernel || inputs.action }}
+      KAGGLE_USERNAME: ${{ secrets.KAGGLE_USERNAME }}
+      KAGGLE_KEY: ${{ secrets.KAGGLE_KEY }}
+      KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
+    steps:
+      - name: Check the inputs
+        run: |
+          printf '%s' "$SHA" | grep -qE '^[0-9a-f]{40}$' || { echo "::error::commit must be 40 hex"; exit 1; }
+          case "$ACT" in rehearse|run|collect) ;; *) echo "::error::action must be rehearse, run or collect"; exit 1;; esac
+          case "$KIND" in rehearse|run) ;; *) echo "::error::kernel must be rehearse or run"; exit 1;; esac
+      - uses: actions/checkout@v4
+        if: inputs.action != 'collect'
+        with:
+          repository: Kemo-Stock/microcap-signal-lab-data
+          ref: ${{ inputs.commit }}
+          token: ${{ secrets.LAB_REPO_TOKEN }}
+          path: lab
+          persist-credentials: false
+      - run: pip install --quiet --upgrade kaggle huggingface_hub
+      - name: State
+        id: st
+        run: |
+          s=$(kaggle kernels status "$K" 2>&1 | grep -oiE "RUNNING|QUEUED|COMPLETE|ERROR|CANCEL[A-Z_]*|not found|403|404" | head -1 || true)
+          echo "state: ${s:-unknown}"
+          echo "s=$(echo "$s" | tr a-z A-Z)" >> "$GITHUB_OUTPUT"
+      - name: Start
+        if: inputs.action != 'collect'
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          HF_HUB_DISABLE_PROGRESS_BARS: "1"
+          STATE: ${{ steps.st.outputs.s }}
+        run: |
+          case "$STATE" in RUNNING|QUEUED) echo "::error::already running"; exit 1;; esac
+          python3 - <<'P'
+          import os, sys
+          from huggingface_hub import HfApi
+          D = "a106_spark_v1/"
+          f = [x for x in HfApi(token=os.environ["HF_TOKEN"]).list_repo_files("Kemo2026/microcap-research-archive", repo_type="dataset") if x.startswith(D)]
+          if D + "a106_result.json" in f or D + "a106_started.json" in f:
+              sys.exit("the one read is done or was started")
+          if os.environ["ACT"] == "run" and not any(x.startswith(D + "a106_rehearsal_") for x in f):
+              sys.exit("no rehearsal record")
+          P
+          (cd lab/code/kaggle && python3 bundle_a106.py "$SHA" "$ACT" "$RUNNER_TEMP/k" > /dev/null)
+          kaggle kernels push -p "$RUNNER_TEMP/k" 2>&1 | grep -oE "successfully pushed|error" | head -1
+      - name: Public line
+        if: inputs.action == 'collect' && (steps.st.outputs.s == 'COMPLETE' || steps.st.outputs.s == 'ERROR')
+        run: |
+          kaggle kernels output "$K" -p "$RUNNER_TEMP/o" > /dev/null 2>&1 || true
+          grep -hoE '^A106_RUN_RESULT \{("[a-z0-9_]+": ("[A-Z_]+"|"[0-9a-f]{64}"|[0-9.]+)(, )?)+\}$' "$RUNNER_TEMP/o/a106_public.txt" || echo "no public line"

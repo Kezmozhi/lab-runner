@@ -2,14 +2,15 @@ name: A107, off-exchange volume before spikes, the one read (Kaggle)
 # Amendment 107. Started by hand only. Work: code/kaggle/bundle_a107.py and code/lab/a107 of the lab commit given.
 #   rehearse  the checks before the mark, and the measure on shuffled signals; no mark
 #   run       the ONE read; the program refuses without a frozen text and a rehearsal of the same code and inputs, and once its mark or result is there
+#   recompute after the read: the result made again by a program of its own (code/lab/a107/a107_recompute.py); it refuses while there is no result. Its commit is not the run's
 #   collect   the state of a kernel and, once ended, its public line: a word, counts and hashes
 # This log is public: never a stock, a day, a price, an effect, a log line or a key. Research only, not trading advice.
 on:
   workflow_dispatch:
     inputs:
-      commit: { description: "lab commit (40 hex); the same one for rehearse and run", required: true }
-      action: { description: "rehearse, run or collect", required: true, default: collect }
-      kernel: { description: "for collect: rehearse or run", required: false, default: rehearse }
+      commit: { description: "lab commit (40 hex); the same one for rehearse and run, its own for recompute", required: true }
+      action: { description: "rehearse, run, recompute or collect", required: true, default: collect }
+      kernel: { description: "for collect: rehearse, run or recompute", required: false, default: rehearse }
 permissions:
   contents: read
 concurrency:
@@ -31,8 +32,8 @@ jobs:
       - name: Check the inputs
         run: |
           printf '%s' "$SHA" | grep -qE '^[0-9a-f]{40}$' || { echo "::error::commit must be 40 hex"; exit 1; }
-          case "$ACT" in rehearse|run|collect) ;; *) echo "::error::action must be rehearse, run or collect"; exit 1;; esac
-          case "$KIND" in rehearse|run) ;; *) echo "::error::kernel must be rehearse or run"; exit 1;; esac
+          case "$ACT" in rehearse|run|recompute|collect) ;; *) echo "::error::action must be rehearse, run, recompute or collect"; exit 1;; esac
+          case "$KIND" in rehearse|run|recompute) ;; *) echo "::error::kernel must be rehearse, run or recompute"; exit 1;; esac
       - uses: actions/checkout@v4
         if: inputs.action != 'collect'
         with:
@@ -58,4 +59,4 @@ jobs:
         if: inputs.action == 'collect' && (steps.st.outputs.s == 'COMPLETE' || steps.st.outputs.s == 'ERROR')
         run: |
           kaggle kernels output "$K" -p "$RUNNER_TEMP/o" > /dev/null 2>&1 || true
-          grep -hoE '^A107_RUN_RESULT \{("[a-z0-9_]+": ("[A-Z_]+"|"[0-9a-f]{64}"|[0-9.]+)(, )?)+\}$' "$RUNNER_TEMP/o/a107_public.txt" 2>/dev/null || echo "no public line"
+          grep -hoE '^A107_(RUN|RECOMPUTE)_RESULT \{("[a-z0-9_]+": ("[A-Z_]+"|"[0-9a-f]{64}"|[0-9.]+)(, )?)+\}$' "$RUNNER_TEMP/o/a107_public.txt" 2>/dev/null || echo "no public line"

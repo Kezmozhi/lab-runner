@@ -6,7 +6,7 @@ name: Kaggle open-model kernels (push / status)
 on:
   workflow_dispatch:
     inputs:
-      kernel: { description: "folder under kaggle/ (model-bakeoff, model-tagger, model-embed, model-chronos, model-reddit)", required: true }
+      kernel: { description: "folder under kaggle/ (model-bakeoff, model-tagger, model-embed, model-chronos, model-reddit, model-contracts)", required: true }
       action: { description: "push, status or output (result line and error lines only)", required: true, default: status }
 permissions:
   contents: read

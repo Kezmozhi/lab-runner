@@ -106,7 +106,7 @@ jobs:
                       print(t.rstrip()[:1500])
           " | tail -30
           # (22 Dec 2026) a run that ends with no result file: its whole log goes to the PRIVATE lab branch only (never printed here), so the cause can be read
-          if ! ls out/out/gate_result.json out/gate_result.json >/dev/null 2>&1 && ls out/*.log >/dev/null 2>&1; then
+          if [ ! -e out/out/gate_result.json ] && [ ! -e out/gate_result.json ] && ls out/*.log >/dev/null 2>&1; then
             mkdir -p lab/docs/xt2_counts_run/logs
             F="docs/xt2_counts_run/logs/${STEP}_$(date -u +%Y%m%dT%H%MZ).log"
             cat out/*.log | sed -E 's/(hf_|gh[pousr]_|github_pat_|KGAT_)[A-Za-z0-9_]+/[masked]/g' > "lab/$F"
@@ -136,8 +136,14 @@ jobs:
             if [ -e "../$O/route.bundle" ]; then
               git bundle verify "../$O/route.bundle" >/dev/null 2>&1 || { echo "::error::route.bundle does not apply to $base"; exit 1; }
               git fetch -q "../$O/route.bundle" HEAD
-              [ "$(git rev-parse FETCH_HEAD~1)" = "$base" ] || git merge-base --is-ancestor "$base" FETCH_HEAD || { echo "::error::the gate's commits do not follow $base"; exit 1; }
-              git merge -q --ff-only FETCH_HEAD
+              if git merge-base --is-ancestor "$base" FETCH_HEAD; then
+                git merge -q --ff-only FETCH_HEAD
+              else
+                # (23 Dec 2026) the branch may have gained saved logs, and nothing else, since the gate started; the gate's commit keeps its SHA
+                mb=$(git merge-base "$base" FETCH_HEAD) && [ -n "$mb" ] || { echo "::error::the gate's commits do not follow $base"; exit 1; }
+                [ -z "$(git diff --name-only "$mb" "$base" | grep -v '^docs/xt2_counts_run/logs/')" ] || { echo "::error::the branch changed in more than saved logs since the gate started"; exit 1; }
+                git merge -q --no-ff -m "XT2 counts gate: its commits joined after saved logs only" FETCH_HEAD || { echo "::error::the gate's commits do not merge"; exit 1; }
+              fi
               echo "the gate's commits (route line): $(git rev-list --reverse $base..HEAD | tr '\n' ' ')"
             fi
             if [ -e "../$O/a93_counts.json" ]; then

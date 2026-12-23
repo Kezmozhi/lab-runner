@@ -1,7 +1,7 @@
 name: Ideas meeting - free external models answer one prompt (by hand)
-# (23 Dec 2026) One prompt from the private lab repo (meeting/<meeting>/round<r>_prompt.md at the commit given) goes once to up to 4 Groq-hosted and up to 6 OpenRouter ":free" models (data_collection=deny);
+# (23 Dec 2026) One prompt from the private lab repo (meeting/<meeting>/round<r>_prompt.md at the commit given) goes once to up to 4 Groq-hosted models (free-plan key) and 6 OpenRouter ":free" ones (data_collection=deny; one that is gone is replaced);
 # the answers go to the private archive in one commit. This log is public: it holds model ids, status words and counts only, never the
-# prompt or an answer. Never a paid model, never the Gemini API (its free tier trains on prompts). By hand only, no cron.
+# prompt or an answer. No billed call, never the Gemini API (its free tier trains on prompts). By hand only, no cron.
 # Secrets (names only): LAB_REPO_TOKEN, HF_TOKEN, GROQ_API_KEY, OPENROUTER_API_KEY. Missing key -> one line "skipped: <SECRET> not set". Research only, not trading advice.
 on:
   workflow_dispatch:
@@ -9,6 +9,7 @@ on:
       meeting: { description: "meeting slug, e.g. 2026-12-23", required: true, type: string }
       round: { description: "round", required: true, type: choice, options: ["1", "2"], default: "1" }
       commit: { description: "lab commit that holds the prompt (40 hex)", required: true, type: string }
+      models: { description: "optional: provider:model,... in place of the automatic choice", required: false, type: string, default: "" }
 permissions:
   contents: read
 concurrency:
@@ -28,6 +29,7 @@ jobs:
           MEETING: ${{ inputs.meeting }}
           ROUND: ${{ inputs.round }}
           COMMIT: ${{ inputs.commit }}
+          MEETING_MODELS: ${{ inputs.models }}
           LAB_REPO_TOKEN: ${{ secrets.LAB_REPO_TOKEN }}
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}

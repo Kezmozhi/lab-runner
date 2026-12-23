@@ -1,5 +1,5 @@
 name: Lab refill and 5-minute top-up (runner)
-run-name: "Lab refill and 5-minute top-up (runner)${{ (github.event_name == 'workflow_dispatch' && (inputs.units != '' || inputs.max_min != '60' || inputs.topup != 'on')) && ', by hand' || '' }}"   # once.py leaves such runs out: name every new input here
+run-name: "Lab refill and 5-minute top-up (runner)${{ (github.event_name == 'workflow_dispatch' && (inputs.units != '' || inputs.max_min != '60' || inputs.topup != 'on' || inputs.halts_range != '')) && ', by hand' || '' }}"   # once.py leaves such runs out: name every new input here
 # (9 Dec 2026, Zero-Gap Data Plan) The lab's refills on this public runner (free minutes) with the second Alpaca account's key (the back-fill key,
 # runner secrets ALPACA_BACKFILL_KEY_ID / ALPACA_BACKFILL_SECRET): no main-key window, nothing shared with the live jobs or the Kaggle micro back-fill.
 #  1. the 5-minute top-up writer (the lab's code/collect/fill/intraday5m_topup.py, branch checkpoint1): every closed session not on the archive yet
@@ -25,6 +25,10 @@ on:
         description: "run the 5-minute top-up writer first (on/off)"
         required: false
         default: "on"
+      halts_range:
+        description: "halts back-fill from Nasdaq's official day lists: FROM..TO or FROM (YYYY-MM-DD). Empty = the last 5 sessions"
+        required: false
+        default: ""
 permissions:
   contents: read
   actions: read      # once.yml reads this repo's run list
@@ -36,7 +40,7 @@ jobs:
     uses: ./.github/workflows/once.yml
     with:
       job: refill
-      force: ${{ inputs.force || (github.event_name == 'workflow_dispatch' && (inputs.units != '' || inputs.max_min != '60' || inputs.topup != 'on')) }}
+      force: ${{ inputs.force || (github.event_name == 'workflow_dispatch' && (inputs.units != '' || inputs.max_min != '60' || inputs.topup != 'on' || inputs.halts_range != '')) }}
     secrets:
       LAB_REPO_TOKEN: ${{ secrets.LAB_REPO_TOKEN }}
       HF_TOKEN: ${{ secrets.HF_TOKEN }}
@@ -102,17 +106,26 @@ jobs:
             ${UNITS:+--units "$UNITS"}
       # (9 Dec 2026, Zero-Gap closing table) data/live/halts/halts.csv, the hard-events gate's fallback, stopped on 11 Nov: its refresh script
       # (halts_refresh.py, 1 Dec) was never wired in. Each run merges the newest feed snapshot (data/live/judge_inputs/halts.json) into it and
-      # commits it to checkpoint1. No network, no key; never fails the run.
+      # commits it to checkpoint1. No key; the only network read is Nasdaq's public day list; never fails the run.
       - name: halts.csv refresh and refilled spike tables (checkpoint1)
         if: always()
         continue-on-error: true
         working-directory: lab
+        env:
+          HALTS_RANGE: ${{ inputs.halts_range }}
         run: |
           # (23 Dec 2026) the newest snapshot is taken after midnight New York, when the day's volatility halts are gone from the feed: first merge the
           # committed snapshots of the last 6 days (the evening one holds the whole day), then the newest
           git fetch -q --shallow-since="$(date -u -d '6 days ago' +%Y-%m-%d)" origin checkpoint1 || true
           python3 -I code/live/ops/halts_refresh.py --live data/live --git-history "$(date -u -d '5 days ago' +%Y-%m-%d)" || true
           python3 -I code/live/ops/halts_refresh.py --live data/live || true
+          # (23 Dec 2026) then Nasdaq's official list of each day (branch live's copy has this option): it adds the universe's halts that no snapshot
+          # held and fills empty cells only. A back-fill also needs the universe's older versions. The log holds counts only.
+          HALTS_RANGE="${HALTS_RANGE:-5}"
+          if [[ "$HALTS_RANGE" =~ ^(20[0-9]{2}-[0-9]{2}-[0-9]{2}) ]]; then
+            git fetch -q --shallow-since="$(date -u -d "${BASH_REMATCH[1]} -11 days" +%Y-%m-%d)" origin checkpoint1 || true
+          fi
+          timeout 900 python3 -I ../live-code/code/live/ops/halts_refresh.py --live data/live --day-list "$HALTS_RANGE" || true
           git config user.name "lab-refill"
           git config user.email "actions@users.noreply.github.com"
           git add data/live/halts/halts.csv 2>/dev/null || true

@@ -29,6 +29,12 @@ chk("intake: a late cron run counts", "runner:lab_daily_intake.yml" in g.missed(
 chk("intake: not on Monday", "runner:lab_daily_intake.yml" in g.missed(at(mon, 6, 0), g.SLOTS, {}), False)
 chk("dossier: not before the 10:00 list", "runner:lab_dossier.yml" in g.missed(at(mon, 15, 8), g.SLOTS, {}), False)
 chk("dossier at 15:23", "runner:lab_dossier.yml" in g.missed(at(mon, 15, 23), g.SLOTS, {}), True)
+J = "judge_inputs.yml"
+chk("night judge inputs: missed -> started at the 01:38 tick", J in g.missed(at(tue, 1, 38), g.SLOTS, {}), True)
+chk("night judge inputs: the Worker's 01:30 run counts", J in g.missed(at(tue, 1, 38), g.SLOTS, {J: [at(tue, 1, 30)]}), False)
+chk("night judge inputs: yesterday's 13:01 run does not count", J in g.missed(at(tue, 1, 38), g.SLOTS, {J: [at(mon, 13, 1)]}), True)
+chk("night judge inputs: not before the slot", J in g.missed(at(tue, 1, 23), g.SLOTS, {}), False)
+chk("night judge inputs: Saturday yes, Monday no", (J in g.missed(at(12, 1, 38), g.SLOTS, {}), J in g.missed(at(mon, 1, 38), g.SLOTS, {})), (True, False))
 fresh = lambda t: {e[0]: [t] for e in g.EVERY}
 now = at(tue, 14, 0)
 chk("all fresh: nothing", g.overdue(now, g.EVERY, fresh(now - dt.timedelta(minutes=5))), [])

@@ -1,0 +1,61 @@
+name: A107, off-exchange volume before spikes, the one read (Kaggle)
+# Amendment 107. Started by hand only. Work: code/kaggle/bundle_a107.py and code/lab/a107 of the lab commit given.
+#   rehearse  the checks before the mark, and the measure on shuffled signals; no mark
+#   run       the ONE read; the program refuses without a frozen text and a rehearsal of the same code and inputs, and once its mark or result is there
+#   collect   the state of a kernel and, once ended, its public line: a word, counts and hashes
+# This log is public: never a stock, a day, a price, an effect, a log line or a key. Research only, not trading advice.
+on:
+  workflow_dispatch:
+    inputs:
+      commit: { description: "lab commit (40 hex); the same one for rehearse and run", required: true }
+      action: { description: "rehearse, run or collect", required: true, default: collect }
+      kernel: { description: "for collect: rehearse or run", required: false, default: rehearse }
+permissions:
+  contents: read
+concurrency:
+  group: a107-run
+  cancel-in-progress: false
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      SHA: ${{ inputs.commit }}
+      ACT: ${{ inputs.action }}
+      KIND: ${{ inputs.kernel }}
+      K: kareemelsheikh2026/lab-a107-pools-${{ inputs.action == 'collect' && inputs.kernel || inputs.action }}
+      KAGGLE_USERNAME: ${{ secrets.KAGGLE_USERNAME }}
+      KAGGLE_KEY: ${{ secrets.KAGGLE_KEY }}
+      KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
+    steps:
+      - name: Check the inputs
+        run: |
+          printf '%s' "$SHA" | grep -qE '^[0-9a-f]{40}$' || { echo "::error::commit must be 40 hex"; exit 1; }
+          case "$ACT" in rehearse|run|collect) ;; *) echo "::error::action must be rehearse, run or collect"; exit 1;; esac
+          case "$KIND" in rehearse|run) ;; *) echo "::error::kernel must be rehearse or run"; exit 1;; esac
+      - uses: actions/checkout@v4
+        if: inputs.action != 'collect'
+        with:
+          repository: Kemo-Stock/microcap-signal-lab-data
+          ref: ${{ inputs.commit }}
+          token: ${{ secrets.LAB_REPO_TOKEN }}
+          path: lab
+          persist-credentials: false
+      - run: pip install --quiet --upgrade kaggle
+      - name: State
+        id: st
+        run: |
+          s=$(kaggle kernels status "$K" 2>&1 | grep -oiE "RUNNING|QUEUED|COMPLETE|ERROR|CANCEL[A-Z_]*|not found|403|404" | head -1 || true)
+          echo "state: ${s:-unknown}"
+          echo "s=$(echo "$s" | tr a-z A-Z)" >> "$GITHUB_OUTPUT"
+      - name: Start
+        if: inputs.action != 'collect' && steps.st.outputs.s != 'RUNNING' && steps.st.outputs.s != 'QUEUED'
+        run: |
+          (cd lab/code/kaggle && python3 bundle_a107.py "$SHA" "$ACT" "$RUNNER_TEMP/k" > /dev/null 2>&1) || { echo "::error::the kernel was not made"; exit 1; }
+          kaggle kernels push -p "$RUNNER_TEMP/k" > "$RUNNER_TEMP/push.txt" 2>&1 || true
+          grep -oE "successfully pushed" "$RUNNER_TEMP/push.txt" || { echo "::error::not started"; exit 1; }
+      - name: Public line
+        if: inputs.action == 'collect' && (steps.st.outputs.s == 'COMPLETE' || steps.st.outputs.s == 'ERROR')
+        run: |
+          kaggle kernels output "$K" -p "$RUNNER_TEMP/o" > /dev/null 2>&1 || true
+          grep -hoE '^A107_RUN_RESULT \{("[a-z0-9_]+": ("[A-Z_]+"|"[0-9a-f]{64}"|[0-9.]+)(, )?)+\}$' "$RUNNER_TEMP/o/a107_public.txt" 2>/dev/null || echo "no public line"

@@ -2,7 +2,7 @@ name: A91, the registered development run of the simulated trades (Kaggle)
 # Amendment 91 with errata 1 to 3. Work: code/kaggle/bundle_a91_run.py and code/lab/a91/a91_run.py of the lab commit given.
 # One commit for all three steps: another commit with other code or texts needs a new rehearsal.
 #   rehearse  first puts docs/a91_td_scores.parquet on the private archive (once, its hash checked); then inputs only, no outcome
-#   check     erratum 3's check, ONCE; it reads the published +30% touches again and nothing of amendment 91
+#   check     erratum 3's check, REPEATED ONCE under erratum 7 (the first one failed and its record stays); published +30% touches only, nothing of amendment 91
 #   run       the ONE run; the job refuses without a passed check, and when a marker or a result exists
 #   diagnose  after a FAILED check: counts by cause of the slots that differ (a91_diagnose.py); no step of the run, once, never after a started marker
 #   collect   the state and the one public result line (a word and counts)
@@ -10,7 +10,7 @@ name: A91, the registered development run of the simulated trades (Kaggle)
 on:
   workflow_dispatch:
     inputs:
-      commit: { description: "lab commit that holds the frozen erratum 3 (40 hex)", required: true }
+      commit: { description: "lab commit that holds the frozen erratum 7 (40 hex)", required: true }
       action: { description: "rehearse, check, run, diagnose or collect", required: true, default: collect }
       kernel: { description: "for collect: rehearse, check, run or diagnose", required: false, default: rehearse }
 permissions:
@@ -69,11 +69,13 @@ jobs:
           print("files in the folder: %d" % len(f))
           if any(x.startswith("a91_result") or x in ("a91_started.json", "a91_trials.csv") for x in f):
               sys.exit("the one run was started or is done")
-          if act == "check" and "a91_substitute_check.json" in f:
+          if act in ("rehearse", "check", "run") and not {"a91_substitute_check.json", "a91_diagnosis.json"} <= set(f):
+              sys.exit("the first check's record or its diagnosis is not there")
+          if act == "check" and "a91_substitute_check_repeat.json" in f:
               sys.exit("the check was made: it runs once")
           if act == "check" and not any(x.startswith("rehearsal_") for x in f):
               sys.exit("no rehearsal record")
-          if act == "run" and "a91_substitute_check.json" not in f:
+          if act == "run" and "a91_substitute_check_repeat.json" not in f:
               sys.exit("no check record")
           if act == "diagnose" and "a91_substitute_check.json" not in f:
               sys.exit("no check record")

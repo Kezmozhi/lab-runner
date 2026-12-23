@@ -1,4 +1,5 @@
 name: Lab option daily bars (runner)
+run-name: "Lab option daily bars (runner)${{ (inputs.day != '') && ', by hand' || '' }}"   # once.py leaves such runs out
 # (14 Dec 2026, open item 4, Zero-Gap) Option daily bars had no scheduled writer (source registry: "no schedule yet"), so every session since
 # 17 Nov showed "not evaluated". This job pulls the session before the last closed one (the free plan refuses the newest), every contract in the newest contracts snapshot
 # (the lab's code/collect/alpaca/pull_options.py --bars, branch live) into full_real/alpaca/options_bars/<day>_<day>/u<NNN>.parquet
@@ -10,17 +11,28 @@ on:
     - cron: "23 6 * * 2-6"
   workflow_dispatch:
     inputs:
+      force: { description: "run again although this slot's work is saved", type: boolean, required: false, default: false }
       day:
         description: "sessions YYYY-MM-DD, comma-separated (empty = the session before the last closed one)"
         required: false
         default: ""
 permissions:
   contents: read
+  actions: read      # once.yml reads this repo's run list
 concurrency:
   group: lab-option-bars
   cancel-in-progress: false
 jobs:
+  once:                # (23 Dec 2026) ends here when this slot's work is already saved (once.yml)
+    uses: ./.github/workflows/once.yml
+    with:
+      job: option_bars
+      force: ${{ inputs.force || inputs.day != '' }}
+    secrets:
+      LAB_REPO_TOKEN: ${{ secrets.LAB_REPO_TOKEN }}
   bars:
+    needs: once
+    if: ${{ !cancelled() && needs.once.outputs.go != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 300     # a back-fill dispatch of many sessions; a scheduled run takes about 6 minutes
     env:

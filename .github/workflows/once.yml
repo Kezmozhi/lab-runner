@@ -1,0 +1,33 @@
+name: Once (is the work of this session or slot already saved?)
+# (23 Dec 2026) The small job in front of every workflow that two clocks can start (the missed-slot guard on the Worker's clock, and GitHub's own
+# timer hours later: 8 jobs ran twice on 21-23 Dec, and the second intake raised false alarms). scripts/once.py reads the record that the job
+# itself leaves; "go" is false only when the work is saved. If this job fails, the caller runs all the same. Counts, times and words only.
+# To run a job again on purpose: Run workflow with "force" ticked. Research only, not trading advice.
+on:
+  workflow_call:
+    inputs:
+      job: { type: string, required: true }
+      force: { type: boolean, required: false, default: false }
+    secrets:
+      LAB_REPO_TOKEN: { required: false }
+      HF_TOKEN: { required: false }
+    outputs:
+      go: { value: "${{ jobs.check.outputs.go }}" }
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    outputs:
+      go: ${{ steps.once.outputs.go }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: scripts
+      - id: once
+        env:
+          JOB: ${{ inputs.job }}
+          FORCE: ${{ inputs.force }}
+          LAB_REPO_TOKEN: ${{ secrets.LAB_REPO_TOKEN }}
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 scripts/once.py "$JOB"

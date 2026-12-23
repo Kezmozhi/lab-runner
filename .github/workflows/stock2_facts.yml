@@ -1,4 +1,5 @@
 name: Stock page v2 facts (stock2, display only)
+run-name: "Stock page v2 facts (stock2, display only)${{ (github.event_name == 'workflow_dispatch' && (!inputs.upload || inputs.code_ref != 'live' || inputs.limit != '')) && ', by hand' || '' }}"   # once.py leaves such runs out
 # Builds data/stock2/<LETTER>.json for every stock of the Spike Radar universe (code/live/webapp/stock2_facts.py, branch live of the lab repo)
 # from SEC companyfacts and submissions (data.sec.gov, a generic client name, at most 8 requests a second), the data store's stored bars,
 # universe and upcoming files (latest/ of the private dataset) and the slow inputs (checkpoint1 data/live/slow_inputs.parquet), and uploads
@@ -10,18 +11,31 @@ on:
   workflow_run:
     workflows: ["Spike Radar weekly inputs (runner)"]      # weekly, right after the inputs refresh (Saturday)
     types: [completed]
+  # (23 Dec 2026) GitHub's documentation: events caused by a run's own GITHUB_TOKEN start no new run, workflow_dispatch and repository_dispatch excepted.
+  # So this may not fire after weekly inputs that the guard started; scripts/slot_guard.py then starts this job itself once the inputs are saved.
   workflow_dispatch:
     inputs:
+      force: { description: "run again although this slot's work is saved", type: boolean, required: false, default: false }
       upload: { description: "upload to the data store (latest/stock2/)", type: boolean, required: false, default: true }
       code_ref: { description: "lab repo ref with the code (default live)", required: false, default: "live" }
       limit: { description: "build only the first N stocks (empty = all)", required: false, default: "" }
 permissions:
   contents: read
+  actions: read      # once.yml reads this repo's run list
 concurrency:
   group: spike-radar-stock2
   cancel-in-progress: false
 jobs:
+  once:                # (23 Dec 2026) ends here when this slot's work is already saved (once.yml)
+    uses: ./.github/workflows/once.yml
+    with:
+      job: stock2
+      force: ${{ inputs.force || (github.event_name == 'workflow_dispatch' && (!inputs.upload || inputs.code_ref != 'live' || inputs.limit != '')) }}
+    secrets:
+      LAB_REPO_TOKEN: ${{ secrets.LAB_REPO_TOKEN }}
   stock2:
+    needs: once
+    if: ${{ !cancelled() && needs.once.outputs.go != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 75
     env:

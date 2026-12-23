@@ -1,0 +1,99 @@
+name: A105 older-window confirmation of A86 Part B (Kaggle; one read)
+# Started by hand only.
+# The work is done by the lab commit given: code/lab/a105/kaggle_kernel/a105_job.py (Kaggle) and code/lab/a105/fetch105.py (trades, on this runner).
+#   counts     4.1 and 4.2: amendment 86's development counts again, bars, day lists, the counts gate. Prints a word, counts and the SHA-256 of two plans of trades. No outcome
+#   trades     fetches both plans from Alpaca (SIP history) into the private archive; prints counts and two manifest hashes. Needs both plan hashes
+#   rehearse   every gate and comparison on the real files, then the measurement on made-up bars; no mark. Needs both manifest hashes
+#   run        the ONE read; refused without a passed rehearsal of the same commit, snapshot and manifests, and once a mark or a result exists
+#   collect    the state and one line: a word, counts, hashes; the log of a session that failed goes to the private lab branch a105-run-logs
+# This log is public: never a stock, a day, a price, a log line or a key. Research only, not trading advice.
+on:
+  workflow_dispatch:
+    inputs:
+      commit: { description: "lab commit (40 hex)", required: true }
+      action: { description: "counts, trades, rehearse, run or collect", required: true, default: collect }
+      direction: { description: "trades: plan SHA-256; rehearse and run: manifest SHA-256 (direction check)", required: false, default: none }
+      reopen: { description: "trades: plan SHA-256; rehearse and run: manifest SHA-256 (reopening)", required: false, default: none }
+      first_push: { description: "1 only for the very first start of this kernel", required: false, default: "0" }
+permissions:
+  contents: read
+concurrency:
+  group: a105-run
+  cancel-in-progress: false
+jobs:
+  kaggle:
+    if: inputs.action != 'trades'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      SHA: ${{ inputs.commit }}
+      ACT: ${{ inputs.action }}
+      DIRECTION: ${{ inputs.direction }}
+      REOPEN: ${{ inputs.reopen }}
+      A86_FIRST_PUSH: ${{ inputs.first_push }}
+    steps:
+      - name: Check the inputs
+        run: |
+          printf '%s' "$SHA" | grep -qE '^[0-9a-f]{40}$' || { echo "::error::commit must be 40 hex"; exit 1; }
+          case "$ACT" in counts|rehearse|run|collect) ;; *) echo "::error::action must be counts, trades, rehearse, run or collect"; exit 1;; esac
+          for x in "$DIRECTION" "$REOPEN"; do printf '%s' "$x" | grep -qE '^(none|[0-9a-f]{64})$' || { echo "::error::a hash must be none or 64 hex"; exit 1; }; done
+      - uses: actions/checkout@v4
+        with:
+          repository: Kemo-Stock/microcap-signal-lab-data
+          ref: ${{ inputs.commit }}
+          token: ${{ secrets.LAB_REPO_TOKEN }}
+          path: lab
+          persist-credentials: false
+      - run: pip install --quiet --upgrade kaggle huggingface_hub
+      - name: Start (counts, rehearse or run)
+        if: inputs.action != 'collect'
+        env:
+          KAGGLE_USERNAME: ${{ secrets.KAGGLE_USERNAME }}
+          KAGGLE_KEY: ${{ secrets.KAGGLE_KEY }}
+          KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          HF_HUB_DISABLE_PROGRESS_BARS: "1"
+        run: python3 lab/code/lab/a105/kaggle_kernel/a105_job.py start "$ACT" "$SHA" "$DIRECTION" "$REOPEN"
+      - name: Collect
+        if: inputs.action == 'collect'
+        env:
+          KAGGLE_USERNAME: ${{ secrets.KAGGLE_USERNAME }}
+          KAGGLE_KEY: ${{ secrets.KAGGLE_KEY }}
+          KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          LAB_REPO_TOKEN: ${{ secrets.LAB_REPO_TOKEN }}
+          HF_HUB_DISABLE_PROGRESS_BARS: "1"
+        run: python3 lab/code/lab/a105/kaggle_kernel/a105_job.py collect "$SHA"
+  trades:
+    if: inputs.action == 'trades'
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    env:
+      SHA: ${{ inputs.commit }}
+      DIRECTION: ${{ inputs.direction }}
+      REOPEN: ${{ inputs.reopen }}
+    steps:
+      - name: Check the inputs
+        run: |
+          printf '%s' "$SHA" | grep -qE '^[0-9a-f]{40}$' || { echo "::error::commit must be 40 hex"; exit 1; }
+          for x in "$DIRECTION" "$REOPEN"; do printf '%s' "$x" | grep -qE '^[0-9a-f]{64}$' || { echo "::error::both plan hashes are needed"; exit 1; }; done
+      - uses: actions/checkout@v4
+        with:
+          repository: Kemo-Stock/microcap-signal-lab-data
+          ref: ${{ inputs.commit }}
+          token: ${{ secrets.LAB_REPO_TOKEN }}
+          path: lab
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: pip install --quiet pyarrow huggingface_hub
+      - name: Fetch and store (a stopped run goes on from its last stored part)
+        env:
+          ALPACA_KEY_ID: ${{ secrets.ALPACA_KEY_ID }}
+          ALPACA_SECRET: ${{ secrets.ALPACA_SECRET }}
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          HF_HUB_DISABLE_PROGRESS_BARS: "1"
+        run: |
+          echo "direction check"; python3 -I lab/code/lab/a105/fetch105.py direction "$DIRECTION"
+          echo "reopening"; python3 -I lab/code/lab/a105/fetch105.py reopen "$REOPEN"

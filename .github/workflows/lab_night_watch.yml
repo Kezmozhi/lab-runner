@@ -11,6 +11,7 @@ on:
     - cron: "20 5 * * 2-6"
   workflow_dispatch:
     inputs:
+      force: { description: "run again although this slot's work is saved", type: boolean, required: false, default: false }
       hours: { description: "look back (hours)", default: "24" }
 permissions:
   contents: read
@@ -18,7 +19,16 @@ concurrency:
   group: lab-night-watch
   cancel-in-progress: false
 jobs:
+  once:                # (23 Dec 2026) ends here when this slot's work is already saved (once.yml)
+    uses: ./.github/workflows/once.yml
+    with:
+      job: night_watch
+      force: ${{ inputs.force || (inputs.hours != '' && inputs.hours != '24') }}
+    secrets:
+      LAB_REPO_TOKEN: ${{ secrets.LAB_REPO_TOKEN }}
   watch:
+    needs: once
+    if: ${{ !cancelled() && needs.once.outputs.go != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 8
     steps:

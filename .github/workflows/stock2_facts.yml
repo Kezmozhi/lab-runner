@@ -17,11 +17,21 @@ on:
       limit: { description: "build only the first N stocks (empty = all)", required: false, default: "" }
 permissions:
   contents: read
+  actions: read      # once.yml reads this repo's run list
 concurrency:
   group: spike-radar-stock2
   cancel-in-progress: false
 jobs:
+  once:                # (23 Dec 2026) ends here when this slot's work is already saved (once.yml)
+    uses: ./.github/workflows/once.yml
+    with:
+      job: stock2
+      force: ${{ github.event_name != 'workflow_run' }}
+    secrets:
+      LAB_REPO_TOKEN: ${{ secrets.LAB_REPO_TOKEN }}
   stock2:
+    needs: once
+    if: ${{ !cancelled() && needs.once.outputs.go != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 75
     env:

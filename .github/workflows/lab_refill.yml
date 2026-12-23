@@ -1,4 +1,5 @@
 name: Lab refill and 5-minute top-up (runner)
+run-name: "Lab refill and 5-minute top-up (runner)${{ (inputs.units != '' || inputs.topup == 'off') && ', by hand' || '' }}"   # once.py leaves such runs out
 # (9 Dec 2026, Zero-Gap Data Plan) The lab's refills on this public runner (free minutes) with the second Alpaca account's key (the back-fill key,
 # runner secrets ALPACA_BACKFILL_KEY_ID / ALPACA_BACKFILL_SECRET): no main-key window, nothing shared with the live jobs or the Kaggle micro back-fill.
 #  1. the 5-minute top-up writer (the lab's code/collect/fill/intraday5m_topup.py, branch checkpoint1): every closed session not on the archive yet
@@ -11,6 +12,7 @@ on:
     - cron: "47 6 * * 2-6"     # after the night intake (it ends about 05:30-06:30 UTC)
   workflow_dispatch:
     inputs:
+      force: { description: "run again although this slot's work is saved", type: boolean, required: false, default: false }
       units:
         description: "source:unit,... to refill now (e.g. minute1:2026-12-03). Empty = the archive queue"
         required: false
@@ -25,11 +27,22 @@ on:
         default: "on"
 permissions:
   contents: read
+  actions: read      # once.yml reads this repo's run list
 concurrency:
   group: lab-refill          # (9 Dec) its own group: in the intake's group a waiting refill was cancelled by the next intake dispatch; the
   cancel-in-progress: false  # back-fill key is a different Alpaca account, and the writers' claims keep two runs off one unit
 jobs:
+  once:                # (23 Dec 2026) ends here when this slot's work is already saved (once.yml)
+    uses: ./.github/workflows/once.yml
+    with:
+      job: refill
+      force: ${{ inputs.force || inputs.units != '' || inputs.topup == 'off' }}
+    secrets:
+      LAB_REPO_TOKEN: ${{ secrets.LAB_REPO_TOKEN }}
+      HF_TOKEN: ${{ secrets.HF_TOKEN }}
   refill:
+    needs: once
+    if: ${{ !cancelled() && needs.once.outputs.go != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 350     # (14 Dec) a dispatched long back-fill (max_min up to 320); a scheduled run still stops at 60 minutes
     env:

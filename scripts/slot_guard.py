@@ -10,38 +10,52 @@ REPO = "Kemo-Stock/microcap-signal-lab-data"
 RUNNER_REPO = "Kezmozhi/lab-runner"   # (9 Dec, Zero-Gap step 0) "runner:<file>" slots are this repo's own workflows (GITHUB_TOKEN)
 GRACE_MIN = 25      # wait this long after the slot before treating it as missed (normal GitHub delay is a few minutes)
 LEAD_MIN = 5        # a run created this early before the slot still counts for it
+TICKS = (8, 23, 38, 53)   # the minutes at which the spike-radar Worker starts this guard (the lab's worker/src/lib.js GUARD_MINUTES)
 MAX_AGE_H = 12      # never fire for a slot older than this (a very late start would be worse than none)
 # (workflow file, "HH:MM" UTC, days of week Mon=0..Sun=6). Times copied from the cron lines on main; DST-switched crons are not listed
 # (the lab's morning lists and the extreme-spike watch are started by their own trigger).
 SLOTS = [
-    ("runner:lab_shariah_daily.yml", "05:23", (0, 1, 2, 3, 4)),   # (9 Dec) moved off the lab account (budget guard paused it)
+    ("runner:lab_shariah_daily.yml", "05:23", (0, 1, 2, 3, 4), 0),   # (9 Dec) moved off the lab account (budget guard paused it)
     ("watchdog.yml", "11:07", (0, 1, 3, 4)),
     ("judge_inputs.yml", "12:05", (0, 1, 2, 3, 4)),
     ("judge_inputs.yml", "13:05", (0, 1, 2, 3, 4)),
     ("runner:lab_borrow.yml", "13:17", (0, 1, 2, 3, 4)),           # (9 Dec) moved off the lab account (budget guard paused it)
     ("runner:lab_borrow.yml", "20:47", (0, 1, 2, 3, 4)),
     # (22 Dec 2026) every other timed job of this repo: on 21 Dec GitHub started 1 of about 40 news first-seen runs, no dossier and 1 of about 50 guard
-    # runs. The spike-radar Worker now starts this guard every 15 minutes; a 4th field is the slot's own grace in minutes (longer than GitHub's
-    # usual delay for the long jobs, so a late cron run and a dispatch do not both run).
-    ("runner:lab_daily_intake.yml", "03:17", (1, 2, 3, 4, 5), 110),
-    ("runner:lab_night_watch.yml", "05:20", (1, 2, 3, 4, 5), 90),
-    ("runner:lab_option_bars.yml", "06:23", (1, 2, 3, 4, 5), 90),
-    ("runner:lab_refill.yml", "06:47", (1, 2, 3, 4, 5), 60),
-    ("runner:lab_dossier.yml", "14:40", (0, 1, 2, 3, 4), 90),
-    ("runner:lab_weekly_inputs.yml", "13:17", (5,), 90),
+    # runs. The spike-radar Worker now starts this guard every 15 minutes; a 4th field is the slot's own grace in minutes.
+    # (23 Dec 2026, one clock) A start by GitHub's timer that comes later now ends at once (once.yml), so the grace no longer waits for it: this
+    # guard, on the Worker's clock, starts the job at the first tick, and GitHub's timer is only the backup. The intake keeps 35 minutes (03:53, its
+    # usual start until 19 Dec, kept so that it reads what it always read) and the dossier 40 (15:23, as until 18 Dec, after the 10:00 list).
+    # The two jobs without a once check (minute history, tagger: each start does the NEXT part) keep their long grace.
+    ("runner:lab_daily_intake.yml", "03:17", (1, 2, 3, 4, 5), 35),
+    ("runner:lab_night_watch.yml", "05:20", (1, 2, 3, 4, 5), 0),
+    ("runner:lab_option_bars.yml", "06:23", (1, 2, 3, 4, 5), 0),
+    ("runner:lab_refill.yml", "06:47", (1, 2, 3, 4, 5), 0),
+    ("runner:lab_dossier.yml", "14:40", (0, 1, 2, 3, 4), 40),
+    ("runner:lab_weekly_inputs.yml", "13:17", (5,), 0),
     ("runner:lab_minute_history.yml", "03:23", (6,), 120),
     ("runner:model_tagger_daily.yml", "01:43", (0, 1, 2, 3, 4, 5, 6), 60),
 ]
 # jobs that run again and again: (workflow, UTC hours, days, the longest gap in minutes before this guard starts one)
+# (23 Dec 2026, one clock) gap 0 = once per tick of the Worker (every 15 minutes): news and the web build. Before, a gap of 20 with a tick of 15 gave
+# one news read in 30 minutes. The other gaps are a little under the job's own rhythm (the CSV copies: every second tick).
 WD, WE = (0, 1, 2, 3, 4), (5, 6)
 EVERY = [
-    ("runner:news_first_seen.yml", range(11, 24), WD, 20),
-    ("runner:news_first_seen.yml", range(0, 24), WE, 190),
-    ("runner:lab_web_nightly.yml", range(21, 24), WD, 25),
-    ("runner:lab_web_nightly.yml", range(0, 6), (1, 2, 3, 4, 5), 25),
-    ("runner:catalyst_csv_mirror.yml", range(0, 24), WD, 45),
+    ("runner:news_first_seen.yml", range(11, 24), WD, 0),
+    ("runner:news_first_seen.yml", range(0, 24), WE, 170),
+    ("runner:lab_web_nightly.yml", range(21, 24), WD, 0),
+    ("runner:lab_web_nightly.yml", range(0, 6), (1, 2, 3, 4, 5), 0),
+    ("runner:catalyst_csv_mirror.yml", range(0, 24), WD, 25),
     ("runner:kaggle_chain.yml", range(0, 24), (0, 1, 2, 3, 4, 5, 6), 420),
 ]
+
+
+def last_tick(now):
+    """the newest minute at which the Worker started this guard"""
+    t = now.replace(second=0, microsecond=0)
+    while t.minute not in TICKS:
+        t -= dt.timedelta(minutes=1)
+    return t
 
 
 def missed(now, slots, runs):
@@ -65,13 +79,14 @@ def missed(now, slots, runs):
 
 
 def overdue(now, every, runs):
-    """the repeated jobs whose newest run (queued, running or finished) is older than their gap, in their hours. runs as in missed()"""
+    """the repeated jobs whose newest run (queued, running or finished) is older than their gap (0: than the last tick), in their hours. runs as in
+    missed()"""
     out = []
     for wf, hours, days, gap in every:
         if now.weekday() not in days or now.hour not in hours or wf in out:
             continue
         last = max(runs.get(wf, []), default=None)
-        if last is None or (now - last).total_seconds() / 60.0 > gap:
+        if last is None or (last < last_tick(now) if gap == 0 else (now - last).total_seconds() / 60.0 > gap):
             out.append(wf)
     return out
 

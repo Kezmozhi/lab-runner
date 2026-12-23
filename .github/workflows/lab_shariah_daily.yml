@@ -8,14 +8,25 @@ name: Lab Shariah daily (runner)
 on:
   schedule:
     - cron: "23 5 * * 1-5"
-  workflow_dispatch: {}
+  workflow_dispatch:
+    inputs:
+      force: { description: "run again although this slot's work is saved", type: boolean, required: false, default: false }
 permissions:
   contents: read
 concurrency:
   group: lab-shariah-daily
   cancel-in-progress: false
 jobs:
+  once:                # (23 Dec 2026) ends here when this slot's work is already saved (once.yml)
+    uses: ./.github/workflows/once.yml
+    with:
+      job: shariah
+      force: ${{ inputs.force || false }}
+    secrets:
+      LAB_REPO_TOKEN: ${{ secrets.LAB_REPO_TOKEN }}
   shariah:
+    needs: once
+    if: ${{ !cancelled() && needs.once.outputs.go != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 55
     steps:

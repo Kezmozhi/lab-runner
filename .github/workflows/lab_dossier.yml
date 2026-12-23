@@ -11,6 +11,7 @@ on:
     - cron: "40 14 * * 1-5"
   workflow_dispatch:
     inputs:
+      force: { description: "run again although this slot's work is saved", type: boolean, required: false, default: false }
       day: { description: "list day YYYY-MM-DD (blank = today UTC)", default: "" }
 permissions:
   contents: read
@@ -18,7 +19,16 @@ concurrency:
   group: lab-dossier
   cancel-in-progress: false
 jobs:
+  once:                # (23 Dec 2026) ends here when this slot's work is already saved (once.yml)
+    uses: ./.github/workflows/once.yml
+    with:
+      job: dossier
+      force: ${{ inputs.force || inputs.day != '' }}
+    secrets:
+      LAB_REPO_TOKEN: ${{ secrets.LAB_REPO_TOKEN }}
   dossier:
+    needs: once
+    if: ${{ !cancelled() && needs.once.outputs.go != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:

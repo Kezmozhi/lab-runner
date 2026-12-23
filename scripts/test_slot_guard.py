@@ -4,7 +4,7 @@ import slot_guard as g
 U = dt.timezone.utc
 def at(d, h, m): return dt.datetime(2026, 12, d, h, m, tzinfo=U)
 bad = []
-OLD = [x for x in g.SLOTS if len(x) == 3]          # the slots of 7-9 Dec; the ones of 22 Dec (with their own grace) are tested below
+OLD = [x[:3] for x in g.SLOTS if len(x) == 3 or "shariah" in x[0]]          # the slots of 7-9 Dec; the ones of 22 Dec (with their own grace) are tested below
 def chk(name, got, want):
     if got != want: bad.append("%s: got %r want %r" % (name, got, want))
 mon = 7          # Monday 7 Dec 2026
@@ -23,16 +23,18 @@ chk("runner slots route to the runner repo and its own token", g.target("runner:
 chk("lab slots keep the lab token", g.target("watchdog.yml", "L", "R"), ("Kemo-Stock/microcap-signal-lab-data", "watchdog.yml", "L"))
 # (22 Dec) the other jobs, with their own grace, and the repeated ones
 tue = 8
-chk("intake: inside its long grace", "runner:lab_daily_intake.yml" in g.missed(at(tue, 5, 0), g.SLOTS, {}), False)
-chk("intake: missed at 05:08", "runner:lab_daily_intake.yml" in g.missed(at(tue, 5, 8), g.SLOTS, {}), True)
+chk("intake: inside its grace", "runner:lab_daily_intake.yml" in g.missed(at(tue, 3, 38), g.SLOTS, {}), False)
+chk("intake: started at the 03:53 tick", "runner:lab_daily_intake.yml" in g.missed(at(tue, 3, 53), g.SLOTS, {}), True)
 chk("intake: a late cron run counts", "runner:lab_daily_intake.yml" in g.missed(at(tue, 5, 8), g.SLOTS, {"runner:lab_daily_intake.yml": [at(tue, 4, 58)]}), False)
 chk("intake: not on Monday", "runner:lab_daily_intake.yml" in g.missed(at(mon, 6, 0), g.SLOTS, {}), False)
-chk("dossier missed", "runner:lab_dossier.yml" in g.missed(at(mon, 16, 11), g.SLOTS, {}), True)
+chk("dossier: not before the 10:00 list", "runner:lab_dossier.yml" in g.missed(at(mon, 15, 8), g.SLOTS, {}), False)
+chk("dossier at 15:23", "runner:lab_dossier.yml" in g.missed(at(mon, 15, 23), g.SLOTS, {}), True)
 fresh = lambda t: {e[0]: [t] for e in g.EVERY}
 now = at(tue, 14, 0)
 chk("all fresh: nothing", g.overdue(now, g.EVERY, fresh(now - dt.timedelta(minutes=5))), [])
-r = fresh(now - dt.timedelta(minutes=5)); r["runner:news_first_seen.yml"] = [now - dt.timedelta(minutes=21)]
-chk("news 21 min old", g.overdue(now, g.EVERY, r), ["runner:news_first_seen.yml"])
+chk("news: at the next tick, 15 minutes after the last start", g.overdue(at(tue, 14, 8), g.EVERY, fresh(at(tue, 13, 53))), ["runner:news_first_seen.yml"])
+r = fresh(now - dt.timedelta(minutes=5)); r["runner:news_first_seen.yml"] = [at(tue, 13, 52)]
+chk("news: none since the 13:53 tick", g.overdue(now, g.EVERY, r), ["runner:news_first_seen.yml"])
 r = fresh(at(tue, 3, 0) - dt.timedelta(minutes=5)); r["runner:news_first_seen.yml"] = []
 chk("news outside its hours", g.overdue(at(tue, 3, 0), g.EVERY, r), [])
 r = fresh(at(tue, 22, 0) - dt.timedelta(minutes=5)); r["runner:lab_web_nightly.yml"] = [at(tue, 21, 20)]

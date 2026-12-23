@@ -1,0 +1,74 @@
+name: Contract clocks pilot (SEC filings into the private archive; by hand only)
+# Started by hand only. Inputs of a research family: dated terms of financing contracts, 150 stocks. No outcome is read by any step.
+# The work is done by the lab commit given: code/lab/contract_clocks/cc_job.py. Design: docs/contract_clocks/pilot_plan_2026-12-23.md in the lab.
+#   plan      draws the sample and counts the requests from the lab's stored index; asks the SEC nothing; stored once
+#   fetch     the filings of the sample from the SEC, 8 requests a second at most, SEC contact from the secret SEC_USER_AGENT; a stopped run goes on when started again
+#   extract   the clauses by rules, from the stored files; asks the SEC nothing
+#   collect   one ledger and the files for the hand check
+# part: 0 is all, 1 to 3 a third of the sample each (fetch and extract). Everything is written to contract_clocks/pilot_v1/ of the private archive, add-only.
+# This log is public: a word and counts; never a ticker, a day, a price, a line of a filing, the contact or a key. A failed step's log goes to the private lab
+# branch contract-clocks-logs. Research only, not trading advice.
+on:
+  workflow_dispatch:
+    inputs:
+      commit: { description: "lab commit (40 hex)", required: true }
+      action: { description: "plan, fetch, extract or collect", required: true, default: collect }
+      part: { description: "0 = all; 1, 2 or 3 = one third (fetch, extract)", required: false, default: "0" }
+permissions:
+  contents: read
+concurrency:
+  group: contract-clocks-pilot
+  cancel-in-progress: false
+jobs:
+  pilot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 345
+    env:
+      SHA: ${{ inputs.commit }}
+      ACT: ${{ inputs.action }}
+      PART: ${{ inputs.part }}
+    steps:
+      - name: Check the inputs
+        run: |
+          printf '%s' "$SHA" | grep -qE '^[0-9a-f]{40}$' && [ "${#SHA}" = 40 ] || { echo "::error::commit must be 40 hex"; exit 1; }
+          case "$ACT" in plan|fetch|extract|collect) ;; *) echo "::error::action must be plan, fetch, extract or collect"; exit 1;; esac
+          case "$PART" in 0|1|2|3) ;; *) echo "::error::part must be 0, 1, 2 or 3"; exit 1;; esac
+      - uses: actions/checkout@v4
+        with:
+          repository: Kemo-Stock/microcap-signal-lab-data
+          ref: ${{ inputs.commit }}
+          token: ${{ secrets.LAB_REPO_TOKEN }}
+          path: lab
+          persist-credentials: false
+          sparse-checkout: code/lab/contract_clocks
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: pip install --quiet pandas pyarrow requests huggingface_hub
+      - name: Plan, extract or collect (no SEC request)
+        if: inputs.action != 'fetch'
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          HF_HUB_DISABLE_PROGRESS_BARS: "1"
+        run: |
+          export CC_LOG="$RUNNER_TEMP/cc.log"
+          [ "$(git -C lab rev-parse HEAD)" = "$SHA" ] || { echo "::error::the checkout is not at the commit"; exit 1; }
+          python3 -I lab/code/lab/contract_clocks/cc_job.py "$ACT" "$SHA" "$PART" 2>> "$CC_LOG"
+      - name: Fetch (a stopped run goes on from its last stored unit)
+        if: inputs.action == 'fetch'
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          SEC_USER_AGENT: ${{ secrets.SEC_USER_AGENT }}
+          HF_HUB_DISABLE_PROGRESS_BARS: "1"
+        run: |
+          export CC_LOG="$RUNNER_TEMP/cc.log"
+          [ "$(git -C lab rev-parse HEAD)" = "$SHA" ] || { echo "::error::the checkout is not at the commit"; exit 1; }
+          python3 -I lab/code/lab/contract_clocks/cc_job.py fetch "$SHA" "$PART" 2>> "$CC_LOG"
+      - name: A failed step's log goes to the private lab branch
+        if: failure()
+        env:
+          LAB_REPO_TOKEN: ${{ secrets.LAB_REPO_TOKEN }}
+        run: |
+          export CC_LOG="$RUNNER_TEMP/cc.log"
+          [ -f lab/code/lab/contract_clocks/cc_job.py ] || exit 0
+          python3 -I lab/code/lab/contract_clocks/cc_job.py savelog 2> /dev/null

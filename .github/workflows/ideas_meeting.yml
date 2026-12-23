@@ -1,0 +1,33 @@
+name: Ideas meeting - free external models answer one prompt (by hand)
+# (23 Dec 2026) One prompt from the private archive goes once to up to 4 Groq-hosted and up to 6 OpenRouter ":free" models (data_collection=deny);
+# the answers go back to the private archive in one commit. This log is public: it holds model ids, status words and counts only, never the
+# prompt or an answer. Never a paid model, never the Gemini API (its free tier trains on prompts). By hand only, no cron.
+# Secrets (names only): HF_TOKEN, GROQ_API_KEY, OPENROUTER_API_KEY. Missing key -> one line "skipped: <SECRET> not set". Research only, not trading advice.
+on:
+  workflow_dispatch:
+    inputs:
+      meeting: { description: "meeting slug, e.g. 2026-12-23", required: true, type: string }
+      round: { description: "round", required: true, type: choice, options: ["1", "2"], default: "1" }
+permissions:
+  contents: read
+concurrency:
+  group: ideas-meeting
+  cancel-in-progress: false
+jobs:
+  meeting:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: pip install --quiet huggingface_hub
+      - name: Ask the models (answers to the private archive only)
+        env:
+          MEETING: ${{ inputs.meeting }}
+          ROUND: ${{ inputs.round }}
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          HF_HUB_DISABLE_PROGRESS_BARS: "1"
+        run: python3 scripts/ideas_meeting.py

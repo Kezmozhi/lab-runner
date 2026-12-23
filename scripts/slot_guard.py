@@ -19,6 +19,9 @@ SLOTS = [
     ("watchdog.yml", "11:07", (0, 1, 3, 4)),
     ("judge_inputs.yml", "12:05", (0, 1, 2, 3, 4)),
     ("judge_inputs.yml", "13:05", (0, 1, 2, 3, 4)),
+    # (23 Dec 2026) the night slot, winter time: the Worker starts it at 01:30 UTC; missed, this starts it at the 01:38 tick, before the 01:50 judge. In
+    # summer time (from 14 Mar 2027) the slot is 00:35. Needs Actions write on the lab repo for LAB_REPO_TOKEN (on 22 and 23 Dec GitHub answered 403).
+    ("judge_inputs.yml", "01:35", (1, 2, 3, 4, 5), 0),
     ("runner:lab_borrow.yml", "13:17", (0, 1, 2, 3, 4)),           # (9 Dec) moved off the lab account (budget guard paused it)
     ("runner:lab_borrow.yml", "20:47", (0, 1, 2, 3, 4)),
     # (22 Dec 2026) every other timed job of this repo: on 21 Dec GitHub started 1 of about 40 news first-seen runs, no dossier and 1 of about 50 guard

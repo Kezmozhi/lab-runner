@@ -1,0 +1,59 @@
+name: Night card coverage (Kaggle; inputs only)
+# Started by hand only. Builds the kernel with the lab commit's code/kaggle/bundle_new_model.py and starts it. No outcome is read; the result goes to the private
+# archive, and the kernel ends at once when a finished one is there already.
+#   push      starts the kernel (mode counts: only the counts are kept; mode card: the card is saved as well when every check passes)
+#   status    its state in one word and, once ended, its public line: a word and counts
+# This log is public: never a stock, a day, a price, a log line or a key. Research only, not trading advice.
+on:
+  workflow_dispatch:
+    inputs:
+      commit: { description: "lab commit (40 hex)", required: true }
+      mode: { description: "counts or card", required: true, default: counts }
+      action: { description: "push or status", required: true, default: status }
+permissions:
+  contents: read
+concurrency:
+  group: night-card
+  cancel-in-progress: false
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      SHA: ${{ inputs.commit }}
+      ACT: ${{ inputs.action }}
+      MODE: ${{ inputs.mode }}
+      KAGGLE_USERNAME: ${{ secrets.KAGGLE_USERNAME }}
+      KAGGLE_KEY: ${{ secrets.KAGGLE_KEY }}
+      KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
+    steps:
+      - name: Check the inputs
+        run: |
+          printf '%s' "$SHA" | grep -qE '^[0-9a-f]{40}$' || { echo "::error::commit must be 40 hex"; exit 1; }
+          case "$ACT" in push|status) ;; *) echo "::error::action must be push or status"; exit 1;; esac
+          case "$MODE" in counts|card) echo "K=kareemelsheikh2026/lab-night-card-$MODE" >> "$GITHUB_ENV";; *) echo "::error::mode must be counts or card"; exit 1;; esac
+      - uses: actions/checkout@v4
+        if: inputs.action == 'push'
+        with:
+          repository: Kemo-Stock/microcap-signal-lab-data
+          ref: ${{ inputs.commit }}
+          token: ${{ secrets.LAB_REPO_TOKEN }}
+          path: lab
+          persist-credentials: false
+      - run: pip install --quiet --upgrade kaggle
+      - name: State
+        id: st
+        run: |
+          s=$(kaggle kernels status "$K" 2>&1 | grep -oiE "RUNNING|QUEUED|COMPLETE|ERROR|CANCEL[A-Z_]*|not found|403|404" | head -1 || true)
+          echo "state: ${s:-unknown}"
+          echo "s=$(echo "$s" | tr a-z A-Z)" >> "$GITHUB_OUTPUT"
+      - name: Start
+        if: inputs.action == 'push' && steps.st.outputs.s != 'RUNNING' && steps.st.outputs.s != 'QUEUED'
+        run: |
+          (cd lab/code/kaggle && python3 bundle_new_model.py "$SHA" "$MODE" "$RUNNER_TEMP/k" > /dev/null)
+          kaggle kernels push -p "$RUNNER_TEMP/k" 2>&1 | grep -oE "successfully pushed|error.*" | head -3
+      - name: Public line
+        if: inputs.action == 'status' && (steps.st.outputs.s == 'COMPLETE' || steps.st.outputs.s == 'ERROR')
+        run: |
+          kaggle kernels output "$K" -p "$RUNNER_TEMP/o" > /dev/null 2>&1 || true
+          grep -hoE '^NIGHT_CARD_RESULT \{("[a-z0-9_]+": ("[A-Z_]+"|[0-9.]+)(, )?)+\}$' "$RUNNER_TEMP/o/night_card_public.txt" || echo "no public line"

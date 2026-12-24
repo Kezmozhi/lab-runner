@@ -1,0 +1,45 @@
+name: Night card, history against live (runner; inputs only)
+# DRAFT: started by hand only. One night of the finished history card against the saved live card of the same night, feature by feature.
+# The history card ends with the night of 22 October 2026, so a later night (10 November) has nothing to compare with. The live card of 22 October comes first, from night_card_live.yml with
+#   night 2026-10-22, snapshot_commit 9a19b97aaec7613184a6a7bc929a55c304d670ae, save yes, and the same commit as here.
+# It reads the private archive only: no Alpaca, no SEC. This log is public: one line, a word and counts of features and rows. The table goes to the archive (new_model/night_card_v1/parity/).
+# Research only, not trading advice.
+on:
+  workflow_dispatch:
+    inputs:
+      commit: { description: "lab commit that holds code/lab/new_model/nm_parity_job.py (40 hex)", required: true, default: "41c5899429554737960f8501f8a4825015b7cd57" }
+      card_commit: { description: "lab commit that built the history card (40 hex)", required: true }
+      night: { description: "YYYY-MM-DD, 2026-10-22 or earlier, with a saved live card", required: true, default: "2026-10-22" }
+      save: { description: "save the table to the archive (yes or no)", required: true, default: "yes" }
+permissions:
+  contents: read
+concurrency:
+  group: card-parity
+  cancel-in-progress: false
+jobs:
+  parity:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      SHA: ${{ inputs.commit }}
+      CARD: ${{ inputs.card_commit }}
+      NIGHT: ${{ inputs.night }}
+      SAVE: ${{ inputs.save }}
+    steps:
+      - name: Check the inputs
+        run: |
+          for x in "$SHA" "$CARD"; do printf '%s' "$x" | grep -qE '^[0-9a-f]{40}$' || { echo "::error::a commit must be 40 hex"; exit 1; }; done
+          printf '%s' "$NIGHT" | grep -qE '^[0-9]{4}-[0-9]{2}-[0-9]{2}$' || { echo "::error::night must be YYYY-MM-DD"; exit 1; }
+          case "$SAVE" in yes|no) ;; *) echo "::error::save must be yes or no"; exit 1;; esac
+      - uses: actions/checkout@v4
+        with: { repository: Kemo-Stock/microcap-signal-lab-data, ref: "${{ inputs.commit }}", token: "${{ secrets.LAB_REPO_TOKEN }}", path: card, persist-credentials: false }
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.13" }
+      - run: pip install --quiet numpy==2.5.3 pandas==3.0.5 pyarrow==26.0.1 requests==2.34.2 huggingface_hub TA-Lib==0.6.8 scikit-learn==1.9.1 scipy==1.18.1 numba==0.68.1
+      - name: The comparison (one public line)
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        run: |
+          umask 077; printf '%s' "$HF_TOKEN" > "$RUNNER_TEMP/t"; unset HF_TOKEN
+          no=""; [ "$SAVE" = yes ] || no="--no-save"
+          python card/code/lab/new_model/nm_parity_job.py --night "$NIGHT" --card-commit "$CARD" --token-file "$RUNNER_TEMP/t" --work "$RUNNER_TEMP/w" $no 2>/dev/null

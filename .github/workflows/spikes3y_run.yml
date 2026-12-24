@@ -1,0 +1,69 @@
+name: Three-year spike analysis (Kaggle)
+# Started by hand only. Builds the kernel with the lab commit's code/kaggle/bundle_spikes3y.py and starts it. The result goes to the private archive.
+#   push      starts the kernel of the job; refused while it runs
+#   status    its state in one word and, once ended, its public line: a word and whole numbers
+# Jobs: round0-rehearse (numbers of rows only), round0-run (once; the program refuses without the rehearsal).
+# This log is public: never a stock, a day, a price, a log line or a key. Research only, not trading advice.
+on:
+  workflow_dispatch:
+    inputs:
+      commit: { description: "lab commit (40 hex)", required: true }
+      job: { description: "round0-rehearse or round0-run", required: true, default: round0-rehearse }
+      action: { description: "push or status", required: true, default: status }
+permissions:
+  contents: read
+concurrency:
+  group: spikes3y
+  cancel-in-progress: false
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      SHA: ${{ inputs.commit }}
+      JOB: ${{ inputs.job }}
+      ACT: ${{ inputs.action }}
+    steps:
+      - name: Check the inputs
+        run: |
+          printf '%s' "$SHA" | grep -qE '^[0-9a-f]{40}$' || { echo "::error::commit must be 40 hex"; exit 1; }
+          case "$JOB" in round0-rehearse|round0-run) ;; *) echo "::error::unknown job"; exit 1;; esac
+          case "$ACT" in push|status) ;; *) echo "::error::action must be push or status"; exit 1;; esac
+          echo "K=kareemelsheikh2026/lab-spikes3y-$JOB" >> "$GITHUB_ENV"
+      - uses: actions/checkout@v4
+        if: inputs.action == 'push'
+        with:
+          repository: Kemo-Stock/microcap-signal-lab-data
+          ref: ${{ inputs.commit }}
+          token: ${{ secrets.LAB_REPO_TOKEN }}
+          path: lab
+          persist-credentials: false
+      - run: pip install --quiet --upgrade kaggle numpy pandas
+      - name: State
+        id: st
+        env:
+          KAGGLE_USERNAME: ${{ secrets.KAGGLE_USERNAME }}
+          KAGGLE_KEY: ${{ secrets.KAGGLE_KEY }}
+          KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
+        run: |
+          s=$(kaggle kernels status "$K" 2>&1 | grep -oiE "RUNNING|QUEUED|COMPLETE|ERROR|CANCEL[A-Z_]*|not found|403|404" | head -1 || true)
+          echo "state: ${s:-unknown}"
+          echo "s=$(echo "$s" | tr a-z A-Z)" >> "$GITHUB_OUTPUT"
+      - name: Start
+        if: inputs.action == 'push' && steps.st.outputs.s != 'RUNNING' && steps.st.outputs.s != 'QUEUED'
+        env:
+          KAGGLE_USERNAME: ${{ secrets.KAGGLE_USERNAME }}
+          KAGGLE_KEY: ${{ secrets.KAGGLE_KEY }}
+          KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
+        run: |
+          python3 lab/code/kaggle/bundle_spikes3y.py "$SHA" "$JOB" "$RUNNER_TEMP/k" > /dev/null
+          kaggle kernels push -p "$RUNNER_TEMP/k" 2>&1 | grep -oE "successfully pushed|error" | head -1
+      - name: Public line
+        if: inputs.action == 'status' && (steps.st.outputs.s == 'COMPLETE' || steps.st.outputs.s == 'ERROR')
+        env:
+          KAGGLE_USERNAME: ${{ secrets.KAGGLE_USERNAME }}
+          KAGGLE_KEY: ${{ secrets.KAGGLE_KEY }}
+          KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
+        run: |
+          kaggle kernels output "$K" -p "$RUNNER_TEMP/o" > /dev/null 2>&1 || true
+          grep -hoE '^SPIKES3Y_[A-Z0-9_]+_RESULT \{("[a-z0-9_]+": ("[A-Z_]+"|[0-9]+)(, )?)+\}$' "$RUNNER_TEMP/o/spikes3y_public.txt" || echo "no public line"

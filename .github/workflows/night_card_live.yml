@@ -1,0 +1,44 @@
+name: Night card, live (runner; inputs only)
+# DRAFT: started by hand only, no schedule yet. Planned slot 21:40 New York: after the night list (20:35) and before the intake (22:17), because all three use the same Alpaca key.
+# Daily bars from June 2022 are fetched with the lab's own night code (branch live), the card is built with the history's own code, one folder a night goes to the private archive.
+# This log is public: the job prints one line, a word and counts. Never a ticker, a date, a price or a key. Research only, not trading advice.
+on:
+  workflow_dispatch:
+    inputs:
+      commit: { description: "lab commit that holds code/lab/new_model/nm_night.py (40 hex)", required: true }
+      save: { description: "save to the archive (yes or no)", required: true, default: "no" }
+permissions:
+  contents: read
+concurrency:
+  group: night-card-live
+  cancel-in-progress: false
+jobs:
+  night:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      SHA: ${{ inputs.commit }}
+      SAVE: ${{ inputs.save }}
+    steps:
+      - name: Check the inputs
+        run: |
+          printf '%s' "$SHA" | grep -qE '^[0-9a-f]{40}$' || { echo "::error::commit must be 40 hex"; exit 1; }
+          case "$SAVE" in yes|no) ;; *) echo "::error::save must be yes or no"; exit 1;; esac
+      - uses: actions/checkout@v4
+        with: { repository: Kemo-Stock/microcap-signal-lab-data, ref: "${{ inputs.commit }}", token: "${{ secrets.LAB_REPO_TOKEN }}", path: card, persist-credentials: false }
+      - uses: actions/checkout@v4
+        with: { repository: Kemo-Stock/microcap-signal-lab-data, ref: live, token: "${{ secrets.LAB_REPO_TOKEN }}", path: live-code, persist-credentials: false }
+      - uses: actions/checkout@v4
+        with: { repository: Kemo-Stock/microcap-signal-lab-data, ref: checkpoint1, token: "${{ secrets.LAB_REPO_TOKEN }}", path: records, persist-credentials: false, sparse-checkout: data/live }
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.13" }
+      - run: pip install --quiet numpy==2.5.3 pandas==3.0.5 pyarrow==26.0.1 requests==2.34.2 huggingface_hub TA-Lib==0.6.8 scikit-learn==1.9.1 scipy==1.18.1 numba==0.68.1
+      - name: The card (one public line)
+        env:
+          ALPACA_KEY_ID: ${{ secrets.ALPACA_KEY_ID }}
+          ALPACA_SECRET: ${{ secrets.ALPACA_SECRET }}
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        run: |
+          umask 077; printf '%s' "$HF_TOKEN" > "$RUNNER_TEMP/t"; unset HF_TOKEN
+          no=""; [ "$SAVE" = yes ] || no="--no-save"
+          python card/code/lab/new_model/nm_night.py --live-code "$GITHUB_WORKSPACE/live-code" --records "$GITHUB_WORKSPACE/records/data/live" --work "$RUNNER_TEMP/w" --token-file "$RUNNER_TEMP/t" $no 2>/dev/null

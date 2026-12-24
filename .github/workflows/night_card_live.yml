@@ -1,26 +1,40 @@
 name: Night card, live (runner; inputs only)
-# DRAFT: started by hand only, no schedule yet. Planned slot 21:40 New York: after the night list (20:35) and before the intake (22:17), because all three use the same Alpaca key.
+# Slot 02:30 UTC Tue-Sat (21:30 New York in winter, 22:30 in summer; the guard starts it at 02:38): after the night list, done before the intake (03:53), because all three use the same Alpaca
+# key. no_list_gate.py keeps a late start out of the lists' hours and away from the jobs that read SEC. MERGE ONLY WHEN THE PARITY TABLE EXISTS (card_parity.yml).
 # Daily bars from June 2022 are fetched with the lab's own night code (branch live), the card is built with the history's own code, one folder a night goes to the private archive.
 # This log is public: the job prints one line, a word and counts. Never a ticker, a date, a price or a key. Research only, not trading advice.
 on:
+  schedule:
+    - cron: "30 2 * * 2-6"
   workflow_dispatch:
     inputs:
-      commit: { description: "lab commit that holds code/lab/new_model/nm_night.py (40 hex)", required: true }
+      force: { description: "run again although this night is saved", type: boolean, required: false, default: false }
+      commit: { description: "lab commit that holds code/lab/new_model/nm_night.py (40 hex), empty = the one below", required: false, default: "" }
       night: { description: "empty = tonight; or a past night YYYY-MM-DD for the comparison with history", required: false, default: "" }
       snapshot_commit: { description: "past night only: lab commit whose data/live/slow_inputs.parquet was in use that night (40 hex)", required: false, default: "" }
-      save: { description: "save to the archive (yes or no)", required: true, default: "no" }
+      save: { description: "save to the archive (yes or no)", required: true, default: "yes" }
 permissions:
   contents: read
+  actions: read
 concurrency:
   group: night-card-live
   cancel-in-progress: false
 jobs:
+  once:                # ends here when this night's card is already saved (once.yml)
+    uses: ./.github/workflows/once.yml
+    with:
+      job: night_card
+      force: ${{ inputs.force || inputs.night != '' || inputs.save == 'no' }}
+    secrets:
+      HF_TOKEN: ${{ secrets.HF_TOKEN }}
   night:
+    needs: once
+    if: ${{ !cancelled() && needs.once.outputs.go != 'false' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 210
     env:
-      SHA: ${{ inputs.commit }}
-      SAVE: ${{ inputs.save }}
+      SHA: ${{ inputs.commit || '41c5899429554737960f8501f8a4825015b7cd57' }}
+      SAVE: ${{ inputs.save || 'yes' }}
       NIGHT: ${{ inputs.night }}
       SNAP: ${{ inputs.snapshot_commit }}
     steps:
@@ -30,7 +44,16 @@ jobs:
           [ -z "$NIGHT$SNAP" ] || { printf '%s' "$NIGHT" | grep -qE '^[0-9]{4}-[0-9]{2}-[0-9]{2}$' && printf '%s' "$SNAP" | grep -qE '^[0-9a-f]{40}$'; } || { echo "::error::a past night needs a date and the snapshot's commit"; exit 1; }
           case "$SAVE" in yes|no) ;; *) echo "::error::save must be yes or no"; exit 1;; esac
       - uses: actions/checkout@v4
-        with: { repository: Kemo-Stock/microcap-signal-lab-data, ref: "${{ inputs.commit }}", token: "${{ secrets.LAB_REPO_TOKEN }}", path: card, persist-credentials: false }
+        with: { path: runner-code, sparse-checkout: scripts, persist-credentials: false }
+      - name: Wait for a free hour (words and times only; when none comes, this night is missed and says so)
+        id: gate
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 runner-code/scripts/no_list_gate.py night_card_live.yml
+      - if: steps.gate.outputs.go != 'true'
+        run: echo "::error::no free hour, no card tonight"; exit 1
+      - uses: actions/checkout@v4
+        with: { repository: Kemo-Stock/microcap-signal-lab-data, ref: "${{ env.SHA }}", token: "${{ secrets.LAB_REPO_TOKEN }}", path: card, persist-credentials: false }
       - uses: actions/checkout@v4
         with: { repository: Kemo-Stock/microcap-signal-lab-data, ref: live, token: "${{ secrets.LAB_REPO_TOKEN }}", path: live-code, persist-credentials: false }
       - uses: actions/checkout@v4

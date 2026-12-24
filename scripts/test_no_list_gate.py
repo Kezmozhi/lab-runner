@@ -12,6 +12,7 @@ for t, w in ((at(12, 22, 8, 23), False), (at(12, 22, 13, 19), False), (at(12, 22
 idle = lambda wf: [{"status": "completed"}]
 chk("idle", G.busy(idle), None)
 chk("the intake is at work", G.busy(lambda wf: [{"status": "in_progress" if "intake" in wf else "completed"}]), "lab_daily_intake.yml")
+chk("its own run does not block it", G.busy(lambda wf: [{"status": "in_progress" if wf == "night_card_live.yml" else "completed"}], "night_card_live.yml"), None)
 def broken(wf): raise OSError()
 chk("an unreadable list counts as busy", G.busy(broken), "lab_daily_intake.yml")
 

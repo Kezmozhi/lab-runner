@@ -43,6 +43,8 @@ class Fake:
         elif job in o.COMMITS and good:
             b, p, m, _ = o.COMMITS[job]
             self.saved.append((t1, b, p.format(day=t0.strftime("%Y-%m-%d")), m + " x"))
+        elif job == "night_card" and good:
+            self.arch.add("new_model/night_card_v1/live/%s/rows.parquet" % o.last_closed_session(t0))
         elif job == "refill" and good:
             self.arch.add("full_real/intraday5m_topup/%s.parquet" % o.last_closed_session(t0))
 
@@ -59,6 +61,7 @@ CASES = {
     "borrow": (at(21, 20, 45), at(21, 20, 46), at(21, 21, 41), at(22, 13, 26)),
     "weekly_inputs": (at(19, 13, 23), at(19, 13, 56), at(19, 13, 58), at(26, 13, 23)),
     "no_list": (at(22, 8, 23), at(22, 8, 47), at(22, 13, 5), at(23, 8, 23)),
+    "night_card": (at(22, 2, 38), at(22, 3, 12), at(22, 9, 5), at(23, 2, 38)),
     "news": (at(22, 17, 38, 50), at(22, 17, 39, 20), at(22, 17, 49), at(22, 17, 53, 50)),
 }
 for j, (a, b, late, nxt) in CASES.items():

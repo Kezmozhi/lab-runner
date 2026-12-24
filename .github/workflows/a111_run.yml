@@ -1,6 +1,6 @@
 name: A111, the new Day model (Kaggle)
 # Amendment 111. Work: code/kaggle/bundle_a111.py and code/lab/a111 of the lab commit given. Started by hand only.
-#   gate                    inputs only, no outcome
+#   gate, gate_3, gate_4    inputs only, no outcome: the features of round 1, 3 and 4
 #   rehearse_1 to _4        a round's code on shuffled labels; stores and prints counts
 #   round_1 to _4           a workshop round; refused unless the amendment is frozen and this commit is rehearsed. A job that was cut off is started again with the same step
 #   rehearse_0, exam        seal 1; refused unless the final model is declared
@@ -10,7 +10,7 @@ on:
   workflow_dispatch:
     inputs:
       commit: { description: "lab commit (40 hex)", required: true }
-      step: { description: "gate, rehearse_0 to _4, round_1 to _4 or exam", required: true, default: gate }
+      step: { description: "gate, gate_3, gate_4, rehearse_0 to _4, round_1 to _4 or exam", required: true, default: gate }
       action: { description: "push or status", required: true, default: status }
 permissions:
   contents: read
@@ -29,7 +29,7 @@ jobs:
       - name: Check the inputs
         run: |
           printf '%s' "$SHA" | grep -qE '^[0-9a-f]{40}$' || { echo "::error::commit must be 40 hex"; exit 1; }
-          case "$STEP" in gate|exam|rehearse_[0-4]|round_[1-4]) ;; *) echo "::error::unknown step"; exit 1;; esac
+          case "$STEP" in gate|gate_3|gate_4|exam|rehearse_[0-4]|round_[1-4]) ;; *) echo "::error::unknown step"; exit 1;; esac
           case "$ACT" in push|status) ;; *) echo "::error::action must be push or status"; exit 1;; esac
           echo "K=kareemelsheikh2026/lab-a111-$(printf '%s' "$STEP" | tr '_' '-')" >> "$GITHUB_ENV"
       - uses: actions/checkout@v4

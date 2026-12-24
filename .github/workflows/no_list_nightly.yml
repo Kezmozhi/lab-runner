@@ -1,0 +1,92 @@
+name: On no list yet, nightly (runner; inputs only)
+# The nightly count of listed US common shares and ADRs that are on no live list, and the site's small file about them. It changes no list and ranks nothing.
+# Slot 08:15 UTC Tue-Sat (03:15 New York in winter, 04:15 in summer): after the night list, the intake, the Shariah screen and the option bars. The Worker's guard starts it; GitHub's timer is the backup.
+# A full count when the last one is 6.5 days old or older (once a week; about 20 minutes), else only new listings and new tickers. no_list_gate.py keeps it out of the lists' hours and away from
+# every job that reads SEC with the same contact.
+# Saved: every count and every night's group in the private archive (missing_tickers/); data/live/no_list/on_no_list.json on checkpoint1. That path starts no workflow of the lab and no deploy.
+# This log is public: words and counts only. Never a ticker, a key or the SEC contact. Research only, not trading advice.
+on:
+  schedule:
+    - cron: "15 8 * * 2-6"
+  workflow_dispatch:
+    inputs:
+      force: { description: "run again although this slot's work is saved", type: boolean, required: false, default: false }
+      mode: { description: "auto, nightly or full", required: false, default: "auto" }
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: missing-tickers
+  cancel-in-progress: false
+jobs:
+  once:                # ends here when this slot's work is already saved (once.yml)
+    uses: ./.github/workflows/once.yml
+    with:
+      job: no_list
+      force: ${{ inputs.force || false }}
+    secrets:
+      LAB_REPO_TOKEN: ${{ secrets.LAB_REPO_TOKEN }}
+  count:
+    needs: once
+    if: ${{ !cancelled() && needs.once.outputs.go != 'false' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 200
+    env:
+      SHA: 3b1e3afc28843ab92fa24fa6a247162f00ad25cf        # the lab commit that holds code/lab/missing_tickers (a new version = a new commit here)
+      MODE: ${{ inputs.mode || 'auto' }}
+    steps:
+      - uses: actions/checkout@v4
+        with: { path: runner-code, sparse-checkout: scripts, persist-credentials: false }
+      - name: Wait for a free hour (words and times only)
+        id: gate
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          case "$MODE" in auto|nightly|full) ;; *) echo "::error::mode must be auto, nightly or full"; exit 1;; esac
+          python3 runner-code/scripts/no_list_gate.py
+      - uses: actions/checkout@v4
+        if: steps.gate.outputs.go == 'true'
+        with: { repository: Kemo-Stock/microcap-signal-lab-data, ref: "${{ env.SHA }}", token: "${{ secrets.LAB_REPO_TOKEN }}", path: job, persist-credentials: false, sparse-checkout: code/lab }
+      - uses: actions/checkout@v4
+        if: steps.gate.outputs.go == 'true'
+        with: { repository: Kemo-Stock/microcap-signal-lab-data, ref: live, token: "${{ secrets.LAB_REPO_TOKEN }}", path: live-code, persist-credentials: false }
+      - uses: actions/checkout@v4
+        if: steps.gate.outputs.go == 'true'
+        with: { repository: Kemo-Stock/microcap-signal-lab-data, ref: checkpoint1, token: "${{ secrets.LAB_REPO_TOKEN }}", path: records, sparse-checkout: data/live }
+      - uses: actions/setup-python@v5
+        if: steps.gate.outputs.go == 'true'
+        with: { python-version: "3.13" }
+      - if: steps.gate.outputs.go == 'true'
+        run: pip install --quiet numpy==2.5.3 pandas==3.0.5 pyarrow==26.0.1 requests==2.34.2 huggingface_hub
+      - name: The count and the group (two public lines)
+        if: steps.gate.outputs.go == 'true'
+        env:
+          ALPACA_KEY_ID: ${{ secrets.ALPACA_KEY_ID }}
+          ALPACA_SECRET: ${{ secrets.ALPACA_SECRET }}
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          SEC_USER_AGENT: ${{ secrets.SEC_USER_AGENT }}
+        run: |
+          set -o pipefail
+          umask 077; printf '%s' "$HF_TOKEN" > "$RUNNER_TEMP/t"; unset HF_TOKEN
+          python job/code/lab/missing_tickers/mt_count.py --live-code "$GITHUB_WORKSPACE/live-code" --records "$GITHUB_WORKSPACE/records/data/live" --work "$RUNNER_TEMP/w" --token-file "$RUNNER_TEMP/t" --commit "$SHA" --mode "$MODE" 2>/dev/null
+          unset SEC_USER_AGENT
+          python job/code/lab/missing_tickers/mt_group.py --count "$RUNNER_TEMP/w/out" --live-code "$GITHUB_WORKSPACE/live-code" --on-list "$GITHUB_WORKSPACE/records/data/live/slow_inputs.parquet" --out "$RUNNER_TEMP/g" --token-file "$RUNNER_TEMP/t" 2>/dev/null | grep '^NO_LIST_GROUP '
+          rm -f "$RUNNER_TEMP/t"
+      - name: Save the site's small file (lab checkpoint1)
+        if: steps.gate.outputs.go == 'true'
+        working-directory: records
+        run: |
+          night() { python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["night"])' "$1" 2>/dev/null || true; }
+          new="$RUNNER_TEMP/g/on_no_list.json"; f=data/live/no_list/on_no_list.json
+          if [ -n "$(night $f)" ] && [ "$(night $f)" = "$(night "$new")" ]; then echo "this night is saved already (a holiday, or a second start)"; exit 0; fi
+          mkdir -p data/live/no_list; cp "$new" $f; chmod 644 $f
+          git config user.name "lab-no-list"
+          git config user.email "actions@users.noreply.github.com"
+          git add $f
+          git commit -q -m "On no list yet: the night's file (lab-runner; research only, not trading advice)"
+          for i in 1 2 3 4; do
+            if git pull --rebase -q origin checkpoint1 && git push -q origin HEAD:checkpoint1; then exit 0; fi
+            git rebase --abort 2>/dev/null || true
+            sleep $((10 * i))
+          done
+          echo "could not push the file to checkpoint1"; exit 1

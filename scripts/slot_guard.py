@@ -31,6 +31,7 @@ SLOTS = [
     ("runner:lab_night_watch.yml", "05:20", (1, 2, 3, 4, 5), 0),
     ("runner:lab_option_bars.yml", "06:23", (1, 2, 3, 4, 5), 0),
     ("runner:lab_refill.yml", "06:47", (1, 2, 3, 4, 5), 0),
+    ("runner:no_list_nightly.yml", "08:15", (1, 2, 3, 4, 5), 0),    # (24 Dec 2026) after the intake, the Shariah screen and the option bars
     ("runner:lab_dossier.yml", "14:40", (0, 1, 2, 3, 4), 40),
     ("runner:lab_weekly_inputs.yml", "13:17", (5,), 0),
     ("runner:lab_minute_history.yml", "03:23", (6,), 120),

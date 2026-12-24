@@ -28,6 +28,7 @@ COMMITS = {
     "night_watch": ("checkpoint1", "data/live/ops/night_watch", "night-watch note", "lab_night_watch.yml"),
     "dossier": ("checkpoint1", "data/live/dossier/{day}.md", "dossier (shadow", "lab_dossier.yml"),
     "weekly_inputs": ("checkpoint1", "data/live/slow_inputs.parquet", "Spike Radar weekly inputs", "lab_weekly_inputs.yml"),
+    "no_list": ("checkpoint1", "data/live/no_list/on_no_list.json", "On no list yet", "no_list_nightly.yml"),
     "borrow": ("main", "data/borrow", "Borrow data", None),
 }
 # IBKR's borrow snapshot, New York time: a file saved from 08:12 on is the pre-open one, from 15:40 on the late one (the Worker starts them at

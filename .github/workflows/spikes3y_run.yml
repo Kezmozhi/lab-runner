@@ -2,13 +2,14 @@ name: Three-year spike analysis (Kaggle)
 # Started by hand only. Builds the kernel with the lab commit's code/kaggle/bundle_spikes3y.py and starts it. The result goes to the private archive.
 #   push      starts the kernel of the job; refused while it runs
 #   status    its state in one word and, once ended, its public line: a word and whole numbers
-# Jobs: round0-rehearse (numbers of rows only), round0-run (once; the program refuses without the rehearsal).
+# Jobs: round0-rehearse (numbers of rows only), round0-run (once; the program refuses without the rehearsal);
+#       a-counts (Part A's gate, inputs only), a-run (Part A; the program refuses without the gate).
 # This log is public: never a stock, a day, a price, a log line or a key. Research only, not trading advice.
 on:
   workflow_dispatch:
     inputs:
       commit: { description: "lab commit (40 hex)", required: true }
-      job: { description: "round0-rehearse or round0-run", required: true, default: round0-rehearse }
+      job: { description: "round0-rehearse, round0-run, a-counts or a-run", required: true, default: round0-rehearse }
       action: { description: "push or status", required: true, default: status }
 permissions:
   contents: read
@@ -27,7 +28,7 @@ jobs:
       - name: Check the inputs
         run: |
           printf '%s' "$SHA" | grep -qE '^[0-9a-f]{40}$' || { echo "::error::commit must be 40 hex"; exit 1; }
-          case "$JOB" in round0-rehearse|round0-run) ;; *) echo "::error::unknown job"; exit 1;; esac
+          case "$JOB" in round0-rehearse|round0-run|a-counts|a-run) ;; *) echo "::error::unknown job"; exit 1;; esac
           case "$ACT" in push|status) ;; *) echo "::error::action must be push or status"; exit 1;; esac
           echo "K=kareemelsheikh2026/lab-spikes3y-$JOB" >> "$GITHUB_ENV"
       - uses: actions/checkout@v4

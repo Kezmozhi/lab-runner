@@ -1,0 +1,45 @@
+name: Missing tickers, count (runner; inputs only)
+# DRAFT: started by hand only. Which listed US common shares and ADRs are on no live list, and why. It changes no list.
+# Not between 20:20 and 21:30 or 9:00 and 9:45 New York (the lists use the same Alpaca key), nor during the intake, which reads SEC with the same contact.
+# This log is public: the job prints one line, a word and counts. Never a ticker, a key or the SEC contact. Research only, not trading advice.
+on:
+  workflow_dispatch:
+    inputs:
+      commit: { description: "lab commit that holds code/lab/missing_tickers/mt_count.py (40 hex)", required: true }
+      save: { description: "save the ticker file to the private archive (yes or no)", required: true, default: "yes" }
+permissions:
+  contents: read
+concurrency:
+  group: missing-tickers
+  cancel-in-progress: false
+jobs:
+  count:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      SHA: ${{ inputs.commit }}
+      SAVE: ${{ inputs.save }}
+    steps:
+      - name: Check the inputs
+        run: |
+          printf '%s' "$SHA" | grep -qE '^[0-9a-f]{40}$' || { echo "::error::commit must be 40 hex"; exit 1; }
+          case "$SAVE" in yes|no) ;; *) echo "::error::save must be yes or no"; exit 1;; esac
+      - uses: actions/checkout@v4
+        with: { repository: Kemo-Stock/microcap-signal-lab-data, ref: "${{ inputs.commit }}", token: "${{ secrets.LAB_REPO_TOKEN }}", path: job, persist-credentials: false, sparse-checkout: code/lab }
+      - uses: actions/checkout@v4
+        with: { repository: Kemo-Stock/microcap-signal-lab-data, ref: live, token: "${{ secrets.LAB_REPO_TOKEN }}", path: live-code, persist-credentials: false }
+      - uses: actions/checkout@v4
+        with: { repository: Kemo-Stock/microcap-signal-lab-data, ref: checkpoint1, token: "${{ secrets.LAB_REPO_TOKEN }}", path: records, persist-credentials: false, sparse-checkout: data/live }
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.13" }
+      - run: pip install --quiet numpy==2.5.3 pandas==3.0.5 pyarrow==26.0.1 requests==2.34.2 huggingface_hub
+      - name: The count (one public line)
+        env:
+          ALPACA_KEY_ID: ${{ secrets.ALPACA_KEY_ID }}
+          ALPACA_SECRET: ${{ secrets.ALPACA_SECRET }}
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          SEC_USER_AGENT: ${{ secrets.SEC_USER_AGENT }}
+        run: |
+          umask 077; printf '%s' "$HF_TOKEN" > "$RUNNER_TEMP/t"; unset HF_TOKEN
+          no=""; [ "$SAVE" = yes ] || no="--no-save"
+          python job/code/lab/missing_tickers/mt_count.py --live-code "$GITHUB_WORKSPACE/live-code" --records "$GITHUB_WORKSPACE/records/data/live" --work "$RUNNER_TEMP/w" --token-file "$RUNNER_TEMP/t" --commit "$SHA" $no 2>/dev/null

@@ -1,0 +1,80 @@
+name: A111, the new Day model (Kaggle)
+# Amendment 111. Work: code/kaggle/bundle_a111.py and code/lab/a111 of the lab commit given. Started by hand only.
+#   gate                    inputs only, no outcome
+#   rehearse_1 to _4        a round's code on shuffled labels; stores and prints counts
+#   round_1 to _4           a workshop round; refused unless the amendment is frozen and this commit is rehearsed. A job that was cut off is started again with the same step
+#   rehearse_0, exam        seal 1; refused unless the final model is declared
+#   status                  the state of a step's kernel and its one public line (a word and counts)
+# This log is public: never a stock, a day, a result, a log line or a key. Research only, not trading advice.
+on:
+  workflow_dispatch:
+    inputs:
+      commit: { description: "lab commit (40 hex)", required: true }
+      step: { description: "gate, rehearse_0 to _4, round_1 to _4 or exam", required: true, default: gate }
+      action: { description: "push or status", required: true, default: status }
+permissions:
+  contents: read
+concurrency:
+  group: a111-run
+  cancel-in-progress: false
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      SHA: ${{ inputs.commit }}
+      STEP: ${{ inputs.step }}
+      ACT: ${{ inputs.action }}
+    steps:
+      - name: Check the inputs
+        run: |
+          printf '%s' "$SHA" | grep -qE '^[0-9a-f]{40}$' || { echo "::error::commit must be 40 hex"; exit 1; }
+          case "$STEP" in gate|exam|rehearse_[0-4]|round_[1-4]) ;; *) echo "::error::unknown step"; exit 1;; esac
+          case "$ACT" in push|status) ;; *) echo "::error::action must be push or status"; exit 1;; esac
+          echo "K=kareemelsheikh2026/lab-a111-$(printf '%s' "$STEP" | tr '_' '-')" >> "$GITHUB_ENV"
+      - uses: actions/checkout@v4
+        if: inputs.action == 'push'
+        with:
+          repository: Kemo-Stock/microcap-signal-lab-data
+          ref: ${{ inputs.commit }}
+          token: ${{ secrets.LAB_REPO_TOKEN }}
+          path: lab
+          fetch-depth: 0
+          filter: blob:none
+          persist-credentials: true
+      - run: pip install --quiet --upgrade kaggle huggingface_hub numpy pandas pyarrow
+      - name: Start
+        if: inputs.action == 'push'
+        env:
+          KAGGLE_USERNAME: ${{ secrets.KAGGLE_USERNAME }}
+          KAGGLE_KEY: ${{ secrets.KAGGLE_KEY }}
+          KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          HF_HUB_DISABLE_PROGRESS_BARS: "1"
+        run: |
+          s=$(kaggle kernels status "$K" 2>&1 | tr 'a-z' 'A-Z' || true)
+          case "$s" in *RUNNING*|*QUEUED*) echo "::error::already running"; exit 1;; esac
+          python3 - <<'P'
+          import os, sys
+          from huggingface_hub import HfApi
+          D, step = "a111_rounds_v1/", os.environ["STEP"]
+          f = [x for x in HfApi(token=os.environ["HF_TOKEN"]).list_repo_files("Kemo2026/microcap-research-archive", repo_type="dataset") if x.startswith(D)]
+          print("files in the folder: %d" % len(f))
+          if D + step + "/result.json" in f:
+              sys.exit("this step has its result")
+          want = {"exam": "exam"}.get(step, step if step.startswith("round") else None)
+          if want and D + "rehearsals/%s_%s.json" % (want, os.environ["SHA"][:12]) not in f:
+              sys.exit("no rehearsal of this commit")
+          P
+          python3 lab/code/kaggle/bundle_a111.py "$SHA" "$STEP" "$RUNNER_TEMP/k"
+          kaggle kernels push -p "$RUNNER_TEMP/k" 2>&1 | grep -oE "successfully pushed|error.*" | head -3 | cut -c1-200
+      - name: State and result line
+        if: inputs.action == 'status'
+        env:
+          KAGGLE_USERNAME: ${{ secrets.KAGGLE_USERNAME }}
+          KAGGLE_KEY: ${{ secrets.KAGGLE_KEY }}
+          KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
+        run: |
+          kaggle kernels status "$K" 2>&1 | grep -oiE "RUNNING|QUEUED|COMPLETE|ERROR|CANCEL[A-Z_]*|not found|403|404" | head -1
+          mkdir -p "$RUNNER_TEMP/out"; kaggle kernels output "$K" -p "$RUNNER_TEMP/out" >/dev/null 2>&1 || true
+          cat "$RUNNER_TEMP/out/a111_public.txt" 2>/dev/null | grep '^A111_RESULT' | head -1 | cut -c1-400 || echo "no result line"

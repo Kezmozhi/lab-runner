@@ -32,7 +32,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 200
     env:
-      SHA: 3b1e3afc28843ab92fa24fa6a247162f00ad25cf        # the lab commit that holds code/lab/missing_tickers (a new version = a new commit here)
+      SHA: 1b1c01bee7bc992c698b0154b554c29809a89c91        # the lab commit that holds code/lab/missing_tickers (a new version = a new commit here)
       MODE: ${{ inputs.mode || 'auto' }}
     steps:
       - uses: actions/checkout@v4

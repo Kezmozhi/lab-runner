@@ -58,7 +58,7 @@ jobs:
           python3 - <<'P'
           import os, sys
           from huggingface_hub import HfApi
-          D, step = "a111_rounds_v1/", os.environ["STEP"]
+          D, step = "a111_rounds_v2/", os.environ["STEP"]
           f = [x for x in HfApi(token=os.environ["HF_TOKEN"]).list_repo_files("Kemo2026/microcap-research-archive", repo_type="dataset") if x.startswith(D)]
           print("files in the folder: %d" % len(f))
           if D + step + "/result.json" in f:

@@ -1,0 +1,52 @@
+name: Review table of possible members (runner; inputs only)
+# DRAFT: started by hand only. For each stock under $300M on no list: the value from the share count beside the public float of its annual report, former names, an old ticker in the store, and a PROPOSAL.
+# It lets no stock in. It needs a count made by the new rules (lab PR 944, runner PR 144); else it says NO_COUNT. It uses the Alpaca key and the SEC contact, so it waits as the nightly count does.
+# This log is public: one line, a word and counts. The table goes to the private archive (missing_tickers/review/). Research only, not trading advice.
+on:
+  workflow_dispatch:
+    inputs:
+      save: { description: "save to the private archive (yes or no)", required: true, default: "yes" }
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: missing-tickers
+  cancel-in-progress: false
+jobs:
+  review:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    env:
+      SHA: c2e8c1efd7d50e12e099876f6831e231bc31c580
+      SAVE: ${{ inputs.save }}
+    steps:
+      - uses: actions/checkout@v4
+        with: { path: runner-code, sparse-checkout: scripts, persist-credentials: false }
+      - name: Wait for a free hour (words and times only)
+        id: gate
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          case "$SAVE" in yes|no) ;; *) echo "::error::save must be yes or no"; exit 1;; esac
+          python3 runner-code/scripts/no_list_gate.py
+      - if: steps.gate.outputs.go != 'true'
+        run: echo "::error::no free hour"; exit 1
+      - uses: actions/checkout@v4
+        with: { repository: Kemo-Stock/microcap-signal-lab-data, ref: "${{ env.SHA }}", token: "${{ secrets.LAB_REPO_TOKEN }}", path: job, persist-credentials: false, sparse-checkout: code/lab }
+      - uses: actions/checkout@v4
+        with: { repository: Kemo-Stock/microcap-signal-lab-data, ref: live, token: "${{ secrets.LAB_REPO_TOKEN }}", path: live-code, persist-credentials: false }
+      - uses: actions/checkout@v4
+        with: { repository: Kemo-Stock/microcap-signal-lab-data, ref: checkpoint1, token: "${{ secrets.LAB_REPO_TOKEN }}", path: records, persist-credentials: false, sparse-checkout: data/live }
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.13" }
+      - run: pip install --quiet numpy==2.5.3 pandas==3.0.5 pyarrow==26.0.1 requests==2.34.2 huggingface_hub
+      - name: The table (one public line)
+        env:
+          ALPACA_KEY_ID: ${{ secrets.ALPACA_KEY_ID }}
+          ALPACA_SECRET: ${{ secrets.ALPACA_SECRET }}
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          SEC_USER_AGENT: ${{ secrets.SEC_USER_AGENT }}
+        run: |
+          umask 077; printf '%s' "$HF_TOKEN" > "$RUNNER_TEMP/t"; unset HF_TOKEN
+          no=""; [ "$SAVE" = yes ] || no="--no-save"
+          python job/code/lab/missing_tickers/mt_review.py --live-code "$GITHUB_WORKSPACE/live-code" --records "$GITHUB_WORKSPACE/records/data/live" --work "$RUNNER_TEMP/w" --token-file "$RUNNER_TEMP/t" $no 2>/dev/null

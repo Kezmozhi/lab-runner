@@ -1,8 +1,8 @@
 name: A111, round 1 again by a second program (Kaggle)
 # DRAFT. Amendment 111, section 12. Work: code/kaggle/bundle_a111_recompute.py and code/lab/a111_recompute of the lab commit given. Started by hand only.
-#   push    computes the values again and compares them; refused while the text is not frozen, without round_1/result.json, or when the fourth comparison was made before; the earlier ones stay
+#   push    computes the values again and compares them; refused while the text is not frozen, without round_1/result.json, or when the comparison of the new run was made before; the comparisons of the first run stay in their folder
 #   status  the state and the one public line (a word and counts)
-# It writes only into a111_recompute_v1/. This log is public: never a stock, a day, a value, a log line or a key. Research only, not trading advice.
+# It writes only into a111_recompute_v2/. This log is public: never a stock, a day, a value, a log line or a key. Research only, not trading advice.
 on:
   workflow_dispatch:
     inputs:
@@ -52,9 +52,9 @@ jobs:
           import os, sys
           from huggingface_hub import HfApi
           f = set(HfApi(token=os.environ["HF_TOKEN"]).list_repo_files("Kemo2026/microcap-research-archive", repo_type="dataset"))
-          if "a111_rounds_v1/round_1/result.json" not in f:
+          if "a111_rounds_v2/round_1/result.json" not in f:
               sys.exit("there is no result to compare with")
-          if any("a111_recompute_v1/a111_recompute_round_1_fourth" + x in f for x in (".json", ".md")):
+          if any("a111_recompute_v2/a111_recompute_round_1" + x in f for x in (".json", ".md")):
               sys.exit("the comparison was made before")
           P
           python3 lab/code/kaggle/bundle_a111_recompute.py "$SHA" recompute "$RUNNER_TEMP/k"

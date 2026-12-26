@@ -145,6 +145,12 @@ def refill(now, io_):
     return io_.archive_has("full_real/intraday5m_topup/%s.parquet" % day), words + " and the 5-minute file of %s" % day
 
 
+def night_card(now, io_):
+    """the saved live card of the slot's session"""
+    day = last_closed_session(last_slot("night_card_live.yml", now)).isoformat()
+    return io_.archive_has("new_model/night_card_v1/live/%s/rows.parquet" % day), "the live card of %s" % day
+
+
 def stock2(now, io_):
     """it follows the weekly inputs: a good run of its own that started after their newest save of this slot"""
     branch, path, starts, wf = COMMITS["weekly_inputs"]
@@ -155,7 +161,7 @@ def stock2(now, io_):
     return good_run("stock2_facts.yml", now, io_, after=max(saves))
 
 
-CHECKS = dict({"intake": intake, "news": news, "option_bars": option_bars, "refill": refill, "stock2": stock2},
+CHECKS = dict({"intake": intake, "news": news, "option_bars": option_bars, "refill": refill, "stock2": stock2, "night_card": night_card},
               **{j: (lambda now, io_, j=j: committed(j, now, io_)) for j in COMMITS})
 
 

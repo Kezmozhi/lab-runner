@@ -28,6 +28,7 @@ SLOTS = [
     # usual start until 19 Dec, kept so that it reads what it always read) and the dossier 40 (15:23, as until 18 Dec, after the 10:00 list).
     # The two jobs without a once check (minute history, tagger: each start does the NEXT part) keep their long grace.
     ("runner:lab_daily_intake.yml", "03:17", (1, 2, 3, 4, 5), 35),
+    ("runner:night_card_live.yml", "02:30", (1, 2, 3, 4, 5), 0),    # (24 Dec 2026) after the night list, before the intake
     ("runner:lab_night_watch.yml", "05:20", (1, 2, 3, 4, 5), 0),
     ("runner:lab_option_bars.yml", "06:23", (1, 2, 3, 4, 5), 0),
     ("runner:lab_refill.yml", "06:47", (1, 2, 3, 4, 5), 0),

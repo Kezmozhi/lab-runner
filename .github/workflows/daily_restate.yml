@@ -1,0 +1,44 @@
+name: Daily prices, volumes put right (runner; inputs only)
+# DRAFT: started by hand only, no schedule. It downloads the daily bars of some past sessions again and writes a new daily price file beside each of two old ones in the private archive.
+# No old file is changed; nothing is saved unless every check passes. Inputs only, no outcome. This log is public: one line, a word and counts. Research only, not trading advice.
+on:
+  workflow_dispatch:
+    inputs:
+      commit: { description: "lab commit that holds code/lab/new_model/nm_restate.py (40 hex)", required: true }
+      sample: { description: "stock-days a session held against all trades (5 to 20)", required: true, default: "10" }
+      save: { description: "write the new files (yes or no; no = make and check them only)", required: true, default: "no" }
+permissions:
+  contents: read
+concurrency:
+  group: night-card-live
+  cancel-in-progress: false
+jobs:
+  restate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      SHA: ${{ inputs.commit }}
+      SAVE: ${{ inputs.save }}
+      SAMPLE: ${{ inputs.sample }}
+    steps:
+      - name: Check the inputs
+        run: |
+          printf '%s' "$SHA" | grep -qE '^[0-9a-f]{40}$' || { echo "::error::commit must be 40 hex"; exit 1; }
+          printf '%s' "$SAMPLE" | grep -qE '^([5-9]|1[0-9]|20)$' || { echo "::error::sample must be 5 to 20"; exit 1; }
+          case "$SAVE" in yes|no) ;; *) echo "::error::save must be yes or no"; exit 1;; esac
+      - uses: actions/checkout@v4
+        with: { repository: Kemo-Stock/microcap-signal-lab-data, ref: "${{ inputs.commit }}", token: "${{ secrets.LAB_REPO_TOKEN }}", path: card, persist-credentials: false }
+      - uses: actions/checkout@v4
+        with: { repository: Kemo-Stock/microcap-signal-lab-data, ref: live, token: "${{ secrets.LAB_REPO_TOKEN }}", path: live-code, persist-credentials: false }
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.13" }
+      - run: pip install --quiet numpy==2.5.3 pandas==3.0.5 pyarrow==26.0.1 requests==2.34.2 huggingface_hub TA-Lib==0.6.8 scikit-learn==1.9.1 scipy==1.18.1 numba==0.68.1
+      - name: The counts (one public line)
+        env:
+          ALPACA_KEY_ID: ${{ secrets.ALPACA_KEY_ID }}
+          ALPACA_SECRET: ${{ secrets.ALPACA_SECRET }}
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        run: |
+          umask 077; printf '%s' "$HF_TOKEN" > "$RUNNER_TEMP/t"; unset HF_TOKEN
+          no=""; [ "$SAVE" = yes ] || no="--no-save"
+          python card/code/lab/new_model/nm_restate.py --live-code "$GITHUB_WORKSPACE/live-code" --work "$RUNNER_TEMP/w" --token-file "$RUNNER_TEMP/t" --commit "$SHA" --sample "$SAMPLE" $no 2>/dev/null

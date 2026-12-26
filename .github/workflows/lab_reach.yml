@@ -1,0 +1,55 @@
+name: Reach record, nightly (runner; prices only)
+# After each session: for every stock of the lists sent, the first price after the list was sent and how far the price went from there (the lab's
+# code/live/reach_record.py, branch live). Prices only: no trade is simulated, nothing is ranked and no list changes. Rows: data/live/reach/ on checkpoint1; that
+# path starts no workflow of the lab and no deploy. A row is final after five sessions; a missed night is made up by the next run, a second start does nothing.
+# Slot 09:20 UTC Tue-Sat: after the night intake, the refills and the count of 08:15. The Worker's guard starts it; GitHub's timer is the backup.
+# This log is public: one line of counts. No summary of the rows is printed: amendment 108 is read once, on 6 March 2027. Research only, not trading advice.
+on:
+  schedule:
+    - cron: "20 9 * * 2-6"
+  workflow_dispatch: {}
+permissions:
+  contents: read
+concurrency:
+  group: lab-reach
+  cancel-in-progress: false
+jobs:
+  reach:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with: { repository: Kemo-Stock/microcap-signal-lab-data, ref: live, token: "${{ secrets.LAB_REPO_TOKEN }}", path: live-code, persist-credentials: false, sparse-checkout: "code" }
+      - uses: actions/checkout@v4
+        with: { repository: Kemo-Stock/microcap-signal-lab-data, ref: checkpoint1, token: "${{ secrets.LAB_REPO_TOKEN }}", path: records, sparse-checkout: data/live }
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.13" }
+      - run: pip install --quiet -r live-code/code/live/requirements-ci.txt
+      - name: The rows (one public line of counts)
+        id: rows
+        env:
+          ALPACA_KEY_ID: ${{ secrets.ALPACA_KEY_ID }}
+          ALPACA_SECRET: ${{ secrets.ALPACA_SECRET }}
+          RADAR_LIVE_DIR: ${{ github.workspace }}/records/data/live
+        run: |
+          rc=0
+          python live-code/code/live/reach_record.py > "$RUNNER_TEMP/out" 2>/dev/null || rc=$?
+          grep '^REACH ' "$RUNNER_TEMP/out" || echo "no line from the program"
+          echo "rc=$rc" >> "$GITHUB_OUTPUT"
+      - name: Save the rows (lab checkpoint1)
+        working-directory: records
+        run: |
+          git config user.name "lab-reach"
+          git config user.email "actions@users.noreply.github.com"
+          [ -d data/live/reach ] && git add data/live/reach
+          if git diff --cached --quiet; then echo "no new rows"; exit 0; fi
+          git commit -q -m "Reach record: rows after the session (lab-runner; research only, not trading advice) [skip ci]"
+          for i in 1 2 3 4; do
+            if git pull --rebase -q origin checkpoint1 && git push -q origin HEAD:checkpoint1; then exit 0; fi
+            git rebase --abort 2>/dev/null || true
+            sleep $((10 * i))
+          done
+          echo "could not push the rows to checkpoint1; the next run writes them again"; exit 1
+      - name: Red when a list was not read
+        if: steps.rows.outputs.rc != '0'
+        run: echo "a list was not read; the next run reads it"; exit 1

@@ -145,7 +145,7 @@ for w in ("lab_refill.yml", "lab_option_bars.yml", "stock2_facts.yml"):
     name = re.search(r"^run-name: .*$", t, re.M).group(0)
     chk(w + ": every input is in the run-name", {i for i in inputs if "inputs." + i not in name}, set())
 chk("every check is wired", sorted(gated.values()), sorted(o.CHECKS))
-SELF = {"lab_web_nightly.yml", "catalyst_csv_mirror.yml", "kaggle_chain.yml", "lab_minute_history.yml", "model_tagger_daily.yml"}
+SELF = {"lab_web_nightly.yml", "catalyst_csv_mirror.yml", "kaggle_chain.yml", "lab_minute_history.yml", "model_tagger_daily.yml", "lab_reach.yml"}
 chk("every job of the guard is gated or checks itself", {x[0][7:] for x in g.SLOTS + g.EVERY if x[0].startswith("runner:")} - set(gated) - SELF, set())
 
 # ---- replay: GitHub's real `schedule` starts of 21-23 Dec 2026 (UTC, to 23 Dec 12:30), the Worker's guard at every tick (its 116 starts from 22 Dec 07:08

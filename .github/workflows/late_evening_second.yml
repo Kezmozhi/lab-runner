@@ -6,6 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       commit: { description: "lab commit (40 hex)", required: true }
+      reading: { description: "rounded (the main result) or exact (stored beside it, in exact/)", type: choice, options: [rounded, exact], default: rounded }
 permissions:
   contents: read
 concurrency:
@@ -17,6 +18,8 @@ jobs:
     timeout-minutes: 90
     env:
       SHA: ${{ inputs.commit }}
+      READING: ${{ inputs.reading }}
+      FOLDER: late_evening_second_v1/${{ inputs.reading == 'exact' && 'exact/' || '' }}
       LINE: '^LATE_EVENING_SECOND_RESULT \{"result": "[A-Z_]+"(, "[a-z_]+": [0-9]+)*\}$'
     steps:
       - run: printf '%s' "$SHA" | grep -qE '^[0-9a-f]{40}$' || { echo "::error::commit must be 40 hex"; exit 1; }
@@ -36,14 +39,14 @@ jobs:
           python3 - > /dev/null 2>&1 <<'PY' || { echo "REFUSED: stored already, or the archive did not answer"; exit 1; }
           import os, sys
           from huggingface_hub import HfApi
-          sys.exit(HfApi(token=os.environ["HF_TOKEN"]).file_exists("Kemo2026/microcap-research-archive", "late_evening_second_v1/manifest.json", repo_type="dataset"))
+          sys.exit(HfApi(token=os.environ["HF_TOKEN"]).file_exists("Kemo2026/microcap-research-archive", os.environ["FOLDER"] + "manifest.json", repo_type="dataset"))
           PY
-          code=0; python3 -W ignore lab/code/lab/late_evening_second/le2_count.py "$O" "$SHA" > "$RUNNER_TEMP/w/log.txt" 2>&1 || code=$?
+          code=0; python3 -W ignore lab/code/lab/late_evening_second/le2_count.py "$O" "$SHA" "$READING" > "$RUNNER_TEMP/w/log.txt" 2>&1 || code=$?
           CODE=$code O="$O" python3 - > /dev/null 2>&1 <<'PY' || { echo "NOT STORED"; exit 1; }
           import os
           from huggingface_hub import HfApi
           a, o, r = HfApi(token=os.environ["HF_TOKEN"]), os.environ["O"], "Kemo2026/microcap-research-archive"
-          put = lambda p, q: a.upload_file(path_or_fileobj=p, path_in_repo="late_evening_second_v1/" + q, repo_id=r, repo_type="dataset", commit_message="late evening second: " + os.path.basename(q))
+          put = lambda p, q: a.upload_file(path_or_fileobj=p, path_in_repo=os.environ["FOLDER"] + q, repo_id=r, repo_type="dataset", commit_message="late evening second: " + os.path.basename(q))
           put(os.path.join(o, "..", "log.txt"), "logs/%s.txt" % os.environ["GITHUB_RUN_ID"])
           if os.environ["CODE"] == "0":
               for f in ("evening.csv", "gap.csv", "lines.csv", "manifest.json"):

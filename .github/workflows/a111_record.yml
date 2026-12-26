@@ -1,0 +1,31 @@
+name: A111, an opened round to the lab's private record (by hand)
+# Copies result.json of one finished round, once its opening rule is met, from the private archive to a branch of the private lab repository. This public log prints one word. Research only.
+on:
+  workflow_dispatch:
+    inputs:
+      round: { description: "1 to 4", required: true }
+      folder: { description: "archive folder", required: true, default: "a111_rounds_v2" }
+permissions:
+  contents: read
+jobs:
+  copy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env: { N: "${{ inputs.round }}", F: "${{ inputs.folder }}" }
+    steps:
+      - run: printf '%s' "$N" | grep -qE '^[1-4]$' && printf '%s' "$F" | grep -qE '^a111_rounds_v[2-9]$' || exit 1
+      - uses: actions/checkout@v4
+        with: { repository: Kemo-Stock/microcap-signal-lab-data, ref: checkpoint1, token: "${{ secrets.LAB_REPO_TOKEN }}", path: lab, sparse-checkout: docs/a111_result }
+      - run: pip install --quiet huggingface_hub
+      - name: Copy
+        env: { HF_TOKEN: "${{ secrets.HF_TOKEN }}", HF_HUB_DISABLE_PROGRESS_BARS: "1" }
+        run: |
+          python3 - > /dev/null 2>&1 <<'PY' || { echo FAILED; exit 1; }
+          import os, shutil
+          from huggingface_hub import hf_hub_download
+          n, f = os.environ["N"], os.environ["F"]
+          p = hf_hub_download("Kemo2026/microcap-research-archive", "%s/round_%s/result.json" % (f, n), repo_type="dataset", token=os.environ["HF_TOKEN"])
+          os.makedirs("lab/docs/a111_result/round_" + n, exist_ok=True); shutil.copy(p, "lab/docs/a111_result/round_%s/result.json" % n)
+          PY
+          cd lab; git config user.name lab-runner; git config user.email actions@users.noreply.github.com; git checkout -q -b "a111-result-round-$N"
+          git add docs/a111_result; git commit -q -m "Amendment 111, round $N: the opened result [skip ci]"; git push -q origin "a111-result-round-$N" > /dev/null 2>&1 && echo COPIED

@@ -1,6 +1,6 @@
-name: A111, round 1 again by a second program (Kaggle)
-# DRAFT. Amendment 111, section 12. Work: code/kaggle/bundle_a111_recompute.py and code/lab/a111_recompute of the lab commit given. Started by hand only.
-#   push    computes the values again and compares them; refused while the text is not frozen, without round_1/result.json, or when the comparison of the new run was made before; the comparisons of the first run stay in their folder
+name: A111, a round again by a second program (Kaggle)
+# Amendment 111, section 12; round 2: erratum 7, section 4. Work: code/kaggle/bundle_a111_recompute.py and code/lab/a111_recompute of the lab commit given. Started by hand only.
+#   push    computes the values again and compares them; refused while the text is not frozen, without the result.json of the round, or when its comparison was made before; the comparisons of the first run stay in their folder
 #   status  the state and the one public line (a word and counts)
 # It writes only into a111_recompute_v2/. This log is public: never a stock, a day, a value, a log line or a key. Research only, not trading advice.
 on:
@@ -8,6 +8,7 @@ on:
     inputs:
       commit: { description: "lab commit that holds the second program (40 hex)", required: true }
       action: { description: "push or status", required: true, default: status }
+      round: { description: "the round: 1 or 2", required: true, type: choice, options: ["1", "2"], default: "2" }
 permissions:
   contents: read
 concurrency:
@@ -20,12 +21,14 @@ jobs:
     env:
       SHA: ${{ inputs.commit }}
       ACT: ${{ inputs.action }}
+      ROUND: ${{ inputs.round }}
       K: kareemelsheikh2026/lab-a111-recompute
     steps:
       - name: Check the inputs
         run: |
           printf '%s' "$SHA" | grep -qE '^[0-9a-f]{40}$' || { echo "::error::commit must be 40 hex"; exit 1; }
           case "$ACT" in push|status) ;; *) echo "::error::action must be push or status"; exit 1;; esac
+          case "$ROUND" in 1|2) ;; *) echo "::error::round must be 1 or 2"; exit 1;; esac
       - uses: actions/checkout@v4
         if: inputs.action == 'push'
         with:
@@ -52,12 +55,15 @@ jobs:
           import os, sys
           from huggingface_hub import HfApi
           f = set(HfApi(token=os.environ["HF_TOKEN"]).list_repo_files("Kemo2026/microcap-research-archive", repo_type="dataset"))
-          if "a111_rounds_v2/round_1/result.json" not in f:
+          n = os.environ["ROUND"]
+          if "a111_rounds_v2/round_%s/result.json" % n not in f:
               sys.exit("there is no result to compare with")
-          if any("a111_recompute_v2/a111_recompute_round_1" + x in f for x in (".json", ".md")):
+          if any("a111_recompute_v2/a111_recompute_round_%s" % n + x in f for x in (".json", ".md")):
               sys.exit("the comparison was made before")
           P
-          python3 lab/code/kaggle/bundle_a111_recompute.py "$SHA" recompute "$RUNNER_TEMP/k"
+          set -- "$SHA" recompute "$RUNNER_TEMP/k"
+          [ "$ROUND" = 1 ] || set -- "$@" "$ROUND"                                       # a commit from before round 2 knows no round and refuses this one
+          python3 lab/code/kaggle/bundle_a111_recompute.py "$@"
           kaggle kernels push -p "$RUNNER_TEMP/k" 2>&1 | grep -oE "successfully pushed|error.*" | head -3 | cut -c1-200
       - name: State and result line
         if: inputs.action == 'status'

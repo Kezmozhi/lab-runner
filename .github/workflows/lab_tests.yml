@@ -1,6 +1,7 @@
 name: Lab tests (runner)
 # Every test file of the lab's code, once a day on branch live, or by hand on any branch or commit. It runs here because the lab repo's own minutes are used up.
-# Installed: exactly the lab's code/live/requirements-ci.txt (of the commit under test) on Python 3.13, and pytest beside it for the few files that need it.
+# Installed: exactly the lab's code/live/requirements-ci.txt (of the commit under test) on Python 3.13. Beside it, for test files only: pytest, scikit-learn, huggingface_hub, PyYAML.
+# The site's files (webapp/) are kept on branch checkpoint1; the live branch's own copy is old, so checkpoint1's are laid over it before the tests.
 # Red only for a failure that is not on scripts/lab_tests_known.txt. Slot 09:37 UTC (04:37 New York in winter): between the night jobs and the pre-market ones.
 # This log is public: file names, words and counts. What a test prints is thrown away. The only secret is the one every checkout here uses; no test sees it. Research only, not trading advice.
 on:
@@ -9,6 +10,7 @@ on:
   workflow_dispatch:
     inputs:
       ref: { description: "lab branch or commit to test", required: true, default: "live" }
+      site: { description: "lay checkpoint1's site files over it (yes; no for a branch that changes the site)", required: true, default: "yes" }
 permissions:
   contents: read
 concurrency:
@@ -20,6 +22,7 @@ jobs:
     timeout-minutes: 90
     env:
       REF: ${{ inputs.ref || 'live' }}
+      SITE: ${{ inputs.site || 'yes' }}
     steps:
       - name: Check the input
         run: printf '%s' "$REF" | grep -qE '^[A-Za-z0-9][A-Za-z0-9._/-]{0,99}$' || { echo "::error::a branch name or a commit"; exit 1; }
@@ -27,9 +30,18 @@ jobs:
         with: { path: runner-code, sparse-checkout: scripts, persist-credentials: false }
       - uses: actions/checkout@v4
         with: { repository: Kemo-Stock/microcap-signal-lab-data, ref: "${{ env.REF }}", token: "${{ secrets.LAB_REPO_TOKEN }}", path: lab, persist-credentials: false }
+      - uses: actions/checkout@v4
+        if: env.SITE == 'yes'
+        with: { repository: Kemo-Stock/microcap-signal-lab-data, ref: checkpoint1, token: "${{ secrets.LAB_REPO_TOKEN }}", path: site, sparse-checkout: webapp, persist-credentials: false }
+      - name: The site's files of checkpoint1 (in this throwaway checkout only)
+        if: env.SITE == 'yes'
+        run: |
+          cp -r site/webapp/. lab/webapp/
+          git -C lab add -A -f webapp
+          git -C lab -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m "site files" >/dev/null
       - uses: actions/setup-python@v5
         with: { python-version: "3.13" }
-      - run: pip install --quiet -r lab/code/live/requirements-ci.txt && pip install --quiet pytest
+      - run: pip install --quiet -r lab/code/live/requirements-ci.txt && pip install --quiet pytest scikit-learn==1.9.1 huggingface_hub PyYAML
       - name: Yesterday's result (file names and exit codes)
         if: env.REF == 'live'
         uses: actions/cache/restore@v4

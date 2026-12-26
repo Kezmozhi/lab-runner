@@ -1,0 +1,45 @@
+name: Lab tests (runner)
+# Every test file of the lab's code, once a day on branch live, or by hand on any branch or commit. It runs here because the lab repo's own minutes are used up.
+# Installed: exactly the lab's code/live/requirements-ci.txt (of the commit under test) on Python 3.13, and pytest beside it for the few files that need it.
+# Red only for a failure that is not on scripts/lab_tests_known.txt. Slot 09:37 UTC (04:37 New York in winter): between the night jobs and the pre-market ones.
+# This log is public: file names, words and counts. What a test prints is thrown away. The only secret is the one every checkout here uses; no test sees it. Research only, not trading advice.
+on:
+  schedule:
+    - cron: "37 9 * * *"
+  workflow_dispatch:
+    inputs:
+      ref: { description: "lab branch or commit to test", required: true, default: "live" }
+permissions:
+  contents: read
+concurrency:
+  group: lab-tests-${{ inputs.ref || 'live' }}
+  cancel-in-progress: false
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      REF: ${{ inputs.ref || 'live' }}
+    steps:
+      - name: Check the input
+        run: printf '%s' "$REF" | grep -qE '^[A-Za-z0-9][A-Za-z0-9._/-]{0,99}$' || { echo "::error::a branch name or a commit"; exit 1; }
+      - uses: actions/checkout@v4
+        with: { path: runner-code, sparse-checkout: scripts, persist-credentials: false }
+      - uses: actions/checkout@v4
+        with: { repository: Kemo-Stock/microcap-signal-lab-data, ref: "${{ env.REF }}", token: "${{ secrets.LAB_REPO_TOKEN }}", path: lab, persist-credentials: false }
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.13" }
+      - run: pip install --quiet -r lab/code/live/requirements-ci.txt && pip install --quiet pytest
+      - name: Yesterday's result (file names and exit codes)
+        if: env.REF == 'live'
+        uses: actions/cache/restore@v4
+        with: { path: before.json, key: "lab-tests-live-${{ github.run_id }}-${{ github.run_attempt }}", restore-keys: "lab-tests-live-" }
+      - name: The tests (file names and counts only)
+        run: |
+          touch_save() { [ ! -f after.json ] || mv after.json before.json; }
+          trap touch_save EXIT
+          python runner-code/scripts/lab_tests.py --lab lab --known runner-code/scripts/lab_tests_known.txt --before before.json --save after.json 2>/dev/null
+      - name: Keep the result for tomorrow
+        if: always() && env.REF == 'live'
+        uses: actions/cache/save@v4
+        with: { path: before.json, key: "lab-tests-live-${{ github.run_id }}-${{ github.run_attempt }}" }

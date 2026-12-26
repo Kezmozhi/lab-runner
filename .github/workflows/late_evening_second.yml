@@ -1,0 +1,53 @@
+name: Late alert and evening count, second program (runner)
+# Rules: docs/late_alert/RULES.md of the lab commit given. Started by hand only. Runs here, not on Kaggle. Reads 2 Oct 2023 to 31 Dec 2025 only.
+# The result and the full log go to the private archive, late_evening_second_v1/. Refused once a result is stored there.
+# This log is public: words and whole numbers of rows only, never a stock, a day, a price, a share, a log line or a key. Research only, not trading advice.
+on:
+  workflow_dispatch:
+    inputs:
+      commit: { description: "lab commit (40 hex)", required: true }
+permissions:
+  contents: read
+concurrency:
+  group: late-evening-second
+  cancel-in-progress: false
+jobs:
+  count:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      SHA: ${{ inputs.commit }}
+      LINE: '^LATE_EVENING_SECOND_RESULT \{"result": "[A-Z_]+"(, "[a-z_]+": [0-9]+)*\}$'
+    steps:
+      - run: printf '%s' "$SHA" | grep -qE '^[0-9a-f]{40}$' || { echo "::error::commit must be 40 hex"; exit 1; }
+      - uses: actions/checkout@v4
+        with: { repository: Kemo-Stock/microcap-signal-lab-data, ref: "${{ inputs.commit }}", token: "${{ secrets.LAB_REPO_TOKEN }}", path: lab, persist-credentials: false, sparse-checkout: code/lab/late_evening_second }
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.13" }
+      - run: pip install --quiet numpy==2.1.3 pandas==2.3.3 pyarrow==27.0.0 huggingface_hub
+      - name: Tests on made-up data
+        run: python3 -W ignore lab/code/lab/late_evening_second/test_le2.py > /dev/null 2>&1 && echo "TESTS PASSED" || { echo "TESTS FAILED"; exit 1; }
+      - name: Count and store
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          HF_HUB_DISABLE_PROGRESS_BARS: "1"
+        run: |
+          O="$RUNNER_TEMP/w/out"; mkdir -p "$O"
+          python3 - > /dev/null 2>&1 <<'PY' || { echo "REFUSED: stored already, or the archive did not answer"; exit 1; }
+          import os, sys
+          from huggingface_hub import HfApi
+          sys.exit(HfApi(token=os.environ["HF_TOKEN"]).file_exists("Kemo2026/microcap-research-archive", "late_evening_second_v1/manifest.json", repo_type="dataset"))
+          PY
+          code=0; python3 -W ignore lab/code/lab/late_evening_second/le2_count.py "$O" "$SHA" > "$RUNNER_TEMP/w/log.txt" 2>&1 || code=$?
+          CODE=$code O="$O" python3 - > /dev/null 2>&1 <<'PY' || { echo "NOT STORED"; exit 1; }
+          import os
+          from huggingface_hub import HfApi
+          a, o, r = HfApi(token=os.environ["HF_TOKEN"]), os.environ["O"], "Kemo2026/microcap-research-archive"
+          put = lambda p, q: a.upload_file(path_or_fileobj=p, path_in_repo="late_evening_second_v1/" + q, repo_id=r, repo_type="dataset", commit_message="late evening second: " + os.path.basename(q))
+          put(os.path.join(o, "..", "log.txt"), "logs/%s.txt" % os.environ["GITHUB_RUN_ID"])
+          if os.environ["CODE"] == "0":
+              for f in ("evening.csv", "gap.csv", "lines.csv", "manifest.json"):
+                  put(os.path.join(o, f), f)
+          PY
+          grep -m1 -E "$LINE" "$O/public.txt" 2>/dev/null || echo "no result line"
+          echo "EXIT $code"; exit $code

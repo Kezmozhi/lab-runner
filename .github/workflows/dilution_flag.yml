@@ -1,0 +1,53 @@
+name: Dilution flag count
+# DRAFT. Rules: docs/dilution_flag/RULES.md of the lab commit given, hashed before the run. Started by hand only; refused once its result is stored.
+# The table goes to the private archive, dilution_flag_v1/.
+# This log is public: words and numbers of rows only, never a stock, a day, a price, a result or a key. Research only, not trading advice.
+on:
+  workflow_dispatch:
+    inputs:
+      commit: { description: "lab commit (40 hex)", required: true }
+permissions:
+  contents: read
+concurrency:
+  group: dilution-flag
+  cancel-in-progress: false
+jobs:
+  count:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    env:
+      SHA: ${{ inputs.commit }}
+      HF_HUB_DISABLE_PROGRESS_BARS: "1"
+    steps:
+      - name: Check the input
+        run: |
+          printf '%s' "$SHA" | grep -qE '^[0-9a-f]{40}$' || { echo "::error::commit must be 40 hex"; exit 1; }
+      - uses: actions/checkout@v4
+        with: { repository: Kemo-Stock/microcap-signal-lab-data, ref: "${{ inputs.commit }}", token: "${{ secrets.LAB_REPO_TOKEN }}", path: flag, persist-credentials: false, sparse-checkout: "code\ndocs/noon_card\ndocs/dilution_flag" }
+      - uses: actions/checkout@v4
+        with: { repository: Kemo-Stock/microcap-signal-lab-data, ref: 8fad80f0b4d3beb35ffd477cce32a4d2eacaf82b, token: "${{ secrets.LAB_REPO_TOKEN }}", path: count, persist-credentials: false, sparse-checkout: code/lab }
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.13" }
+      - run: pip install --quiet numpy==2.1.3 pandas==2.3.3 pyarrow==27.0.0 pytest==9.2.0 requests==2.34.2 huggingface_hub
+      - name: Tests on made-up data
+        run: |
+          DF_COUNT="$PWD/count" python -W ignore -m pytest -q -p no:cacheprovider flag/code/lab/dilution_flag/test_df.py > /dev/null 2>&1 && echo "TESTS PASSED" || { echo "TESTS FAILED"; exit 1; }
+      - name: One count
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        run: |
+          python - > /dev/null 2>&1 <<'PY' || { echo "REFUSED: stored already, or the archive did not answer"; exit 1; }
+          import sys
+          from huggingface_hub import HfApi
+          sys.exit(HfApi().file_exists("Kemo2026/microcap-research-archive", "dilution_flag_v1/manifest.json", repo_type="dataset"))
+          PY
+          O="$RUNNER_TEMP/o"; rc=0; python -W ignore flag/code/lab/dilution_flag/df_count.py "$PWD/count" "$SHA" "$O" > "$RUNNER_TEMP/log" 2>/dev/null || rc=$?
+          grep -E '^FLAG COUNT (MADE|STOPPED)' "$RUNNER_TEMP/log" || echo "no line, exit $rc"
+          [ "$rc" = 0 ] || exit "$rc"
+          O="$O" python - > /dev/null 2>&1 <<'PY' || { echo "NOT STORED"; exit 1; }
+          import os
+          from huggingface_hub import HfApi
+          for f in ("result.csv", "coverage.csv", "manifest.json"):
+              HfApi().upload_file(path_or_fileobj=os.path.join(os.environ["O"], f), path_in_repo="dilution_flag_v1/" + f, repo_id="Kemo2026/microcap-research-archive", repo_type="dataset", commit_message="dilution flag: " + f)
+          PY
+          echo STORED

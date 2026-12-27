@@ -31,6 +31,13 @@ def test_short():
     assert len(M.month_texts(D, {"ABCD"})[0]) == 2
 
 
+def test_extra():
+    t = pd.Timestamp("2026-10-05 08:00"); D = pd.DataFrame([dict(id=i, kind=k, sub=u, author="a", link=l, t=t, text=x) for i, k, u, l, x in
+        [("p", "post", "Daytrading", None, "Which broker for low float runners?"), ("a", "comment", "Daytrading", "t3_p", "mind the premarket halts"), ("q", "post", "Daytrading", None, "ABCD low float premarket halt"),
+         ("r", "post", "stocks", None, "what a nice day"), ("s", "post", "pennystocks", None, "how I began " * 20)]])
+    x, _ = M.month_texts(D, {"ABCD"}, False, True); j = "\n".join(x); assert len(x) == 2 and "Which broker" in j and "mind the" in j and "how I began" in j and "ABCD" not in j
+
+
 def test_words():
     w = M.plain_words(["the edge is near", "an edge", "edge", "EDGE", "RETO RETO", "NEAR"], {"EDGE", "RETO", "NEAR"})
     assert w == {"EDGE"} and M.named("EDGE RETO PC $PC $EDGE", {"EDGE", "RETO", "PC"}, w) == {"EDGE", "RETO", "PC"} and M.named("EDGE PC", {"EDGE", "PC"}, w) == set()
@@ -41,4 +48,4 @@ def test_parts():
 
 
 if __name__ == "__main__":
-    test_whole(); test_short(); test_words(); test_parts(); print("ok")
+    test_whole(); test_short(); test_extra(); test_words(); test_parts(); print("ok")

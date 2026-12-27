@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       commit: { description: "lab commit (40 hex)", required: true }
-      reading: { description: "rounded (the main result) or exact (stored beside it, in exact/)", type: choice, options: [rounded, exact], default: rounded }
+      reading: { description: "rounded (the main result); exact or auction (stored beside it, in exact/ or auction/)", type: choice, options: [rounded, exact, auction], default: rounded }
 permissions:
   contents: read
 concurrency:
@@ -19,7 +19,7 @@ jobs:
     env:
       SHA: ${{ inputs.commit }}
       READING: ${{ inputs.reading }}
-      FOLDER: late_evening_second_v1/${{ inputs.reading == 'exact' && 'exact/' || '' }}
+      FOLDER: late_evening_second_v1/${{ inputs.reading != 'rounded' && format('{0}/', inputs.reading) || '' }}
       LINE: '^LATE_EVENING_SECOND_RESULT \{"result": "[A-Z_]+"(, "[a-z_]+": [0-9]+)*\}$'
     steps:
       - run: printf '%s' "$SHA" | grep -qE '^[0-9a-f]{40}$' || { echo "::error::commit must be 40 hex"; exit 1; }
@@ -49,7 +49,7 @@ jobs:
           put = lambda p, q: a.upload_file(path_or_fileobj=p, path_in_repo=os.environ["FOLDER"] + q, repo_id=r, repo_type="dataset", commit_message="late evening second: " + os.path.basename(q))
           put(os.path.join(o, "..", "log.txt"), "logs/%s.txt" % os.environ["GITHUB_RUN_ID"])
           if os.environ["CODE"] == "0":
-              for f in ("evening.csv", "gap.csv", "lines.csv", "manifest.json"):
+              for f in ["evening.csv", "gap.csv", "lines.csv"] + ["noon.csv"] * (os.environ["READING"] == "auction") + ["manifest.json"]:
                   put(os.path.join(o, f), f)
           PY
           grep -m1 -E "$LINE" "$O/public.txt" 2>/dev/null || echo "no result line"

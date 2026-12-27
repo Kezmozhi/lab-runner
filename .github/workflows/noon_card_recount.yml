@@ -1,0 +1,44 @@
+name: Noon card, recount on history (one run, by a push to its own branch; not for main)
+# Rules: docs/noon_card/RECOUNT.md of the lab commit below, hashed before the run. The table goes to the private archive, noon_card_recount_v1/; refused once it is there.
+# Public log: words and numbers of rows only. Research only, not trading advice.
+on:
+  push:
+    branches: [noon-card-recount-1227]
+permissions:
+  contents: read
+concurrency:
+  group: noon-card-recount
+  cancel-in-progress: false
+jobs:
+  recount:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      HF_TOKEN: ${{ secrets.HF_TOKEN }}
+      HF_HUB_DISABLE_PROGRESS_BARS: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with: { repository: Kemo-Stock/microcap-signal-lab-data, ref: 77f474edf39d6e38afec490fbaf461cf4f3ae85e, token: "${{ secrets.LAB_REPO_TOKEN }}", path: card, persist-credentials: false, sparse-checkout: "code\ndocs/noon_card" }
+      - uses: actions/checkout@v4
+        with: { repository: Kemo-Stock/microcap-signal-lab-data, ref: 8fad80f0b4d3beb35ffd477cce32a4d2eacaf82b, token: "${{ secrets.LAB_REPO_TOKEN }}", path: count, persist-credentials: false, sparse-checkout: code/lab }
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.13" }
+      - run: pip install --quiet -r card/code/live/requirements-ci.txt && pip install --quiet huggingface_hub
+      - name: Test on made-up data, then one count
+        run: |
+          python -W ignore card/code/lab/noon_card/test_recount.py > /dev/null 2>&1 && echo "TEST PASSED" || { echo "TEST FAILED"; exit 1; }
+          python - > /dev/null 2>&1 <<'PY' || { echo "REFUSED: stored already, or the archive did not answer"; exit 1; }
+          import sys
+          from huggingface_hub import HfApi
+          sys.exit(HfApi().file_exists("Kemo2026/microcap-research-archive", "noon_card_recount_v1/manifest.json", repo_type="dataset"))
+          PY
+          O="$RUNNER_TEMP/o"; rc=0; python -W ignore card/code/lab/noon_card/recount.py "$PWD/count" 77f474edf39d6e38afec490fbaf461cf4f3ae85e "$O" > "$RUNNER_TEMP/log" 2>/dev/null || rc=$?
+          grep '^RECOUNT ' "$RUNNER_TEMP/log" || echo "no line"
+          [ "$rc" = 0 ] || exit "$rc"
+          O="$O" python - > /dev/null 2>&1 <<'PY' || { echo "NOT STORED"; exit 1; }
+          import os
+          from huggingface_hub import HfApi
+          for f in ("recount.csv", "manifest.json"):
+              HfApi().upload_file(path_or_fileobj=os.path.join(os.environ["O"], f), path_in_repo="noon_card_recount_v1/" + f, repo_id="Kemo2026/microcap-research-archive", repo_type="dataset", commit_message="noon card recount: " + f)
+          PY
+          echo STORED

@@ -1,0 +1,29 @@
+name: Noon card, proof on past sessions (a trial by a push to its own branch; not for main)
+# The recorder's own functions on past sessions of 2025 against the past count's rows. Public log: numbers of rows only. Research only, not trading advice.
+on:
+  push:
+    branches: [noon-card-proof-1227]
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with: { repository: Kemo-Stock/microcap-signal-lab-data, ref: a452f19a470e2dc5c9bd02dc3e4070808d519331, token: "${{ secrets.LAB_REPO_TOKEN }}", path: card, persist-credentials: false, sparse-checkout: code }
+      - uses: actions/checkout@v4
+        with: { repository: Kemo-Stock/microcap-signal-lab-data, ref: 8fad80f0b4d3beb35ffd477cce32a4d2eacaf82b, token: "${{ secrets.LAB_REPO_TOKEN }}", path: count, persist-credentials: false, sparse-checkout: code/lab }
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.13" }
+      - run: pip install --quiet -r card/code/live/requirements-ci.txt && pip install --quiet huggingface_hub
+      - name: Proof (numbers of rows only)
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          HF_HUB_DISABLE_PROGRESS_BARS: "1"
+          ALPACA_KEY_ID: ${{ secrets.ALPACA_KEY_ID }}
+          ALPACA_SECRET: ${{ secrets.ALPACA_SECRET }}
+        run: |
+          rc=0; python -W ignore card/code/lab/noon_card/proof.py "$PWD/count" > "$RUNNER_TEMP/out" 2>/dev/null || rc=$?
+          grep -E '^(A |B |PROOF FAILED)' "$RUNNER_TEMP/out" || echo "no line"
+          exit $rc

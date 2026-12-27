@@ -57,7 +57,7 @@ jobs:
           def client():
               a = mk(); apis.append(a); return a
           NC.client = client
-          for k, now in enumerate(["2026-12-22T09:20Z", "2026-12-23T09:20Z", "2026-12-23T10:20Z", "2026-12-24T09:20Z", "2026-12-28T09:20Z"], 1):
+          for k, now in enumerate(["2026-12-22T09:20Z", "2026-12-23T09:20Z", "2026-12-23T10:20Z", "2026-12-24T09:20Z", "2026-12-28T09:20Z"][:4], 1):
               t = time.time(); n0 = len(seen)
               try:
                   rc = NC.run(now=pd.Timestamp(now), sleep=lambda s: None)
@@ -73,6 +73,19 @@ jobs:
           o = [r for r in R if r["kind"] == "outcome"]
           print("TRIAL outcomes", pd.Series([r["status"] for r in o]).value_counts().to_dict(), "rose", sum(r["rose_30"] == "1" for r in o), "state", NC.verdict(R))
           nm = [r for r in R if r["kind"] == "name"]; print("TRIAL doubles", len(nm) - len({(r["session"], r["stock_id"]) for r in nm}), "first price before 4:15 or evening not the last session", sum(1 for r in nm if (r["first_utc"] and r["first_utc"][11:16] < "09:15") or pd.Timestamp(r["evening"]) != NC.RC.sessions_before(r["session"], 1)[0]))
+          own = {(r["session"], r["stock_id"]): r for r in nm}
+          done = [r for r in o if r["status"] == "done"]
+          at = [r for r in done if r["first_utc"][11:16] == "09:15"]
+          print("TRIAL with a price %d; from the 4:15 bar %d, of them known at 4:36 %d" % (len(done), len(at), sum(own[(r["session"], r["stock_id"])]["first_price"] != "" for r in at)))
+          up = [r for r in done if r["rose_30"] == "1"]
+          print("TRIAL rose %d; touched before 4:35 %d" % (len(up), sum(r["touch_utc"][11:16] < "09:35" for r in up)))
+          api = NC.client(); k = [0, 0]
+          for s in sorted({r["session"] for r in nm}):
+              x = [r for r in nm if r["session"] == s]; d = pd.Timestamp(s)
+              for j, sec in enumerate((0, 5)):
+                  b, _ = NC.read_day(api, [r["symbol"] for r in x], d, x[0]["ticker_date"], NC.RC.ny_utc(d, "04:20") + pd.Timedelta(seconds=sec))
+                  k[j] += int((NC.first_price(b, len(x))[0] >= 0).sum())
+          print("TRIAL first prices with the reading at 4:20:00 %d, at 4:20:05 %d, of %d names" % (k[0], k[1], len(nm)))
           import json; json.dumps(NC.site_json(R), allow_nan=False); print("TRIAL site file ok")
           TRIAL
       - name: Save the rows (lab checkpoint1)

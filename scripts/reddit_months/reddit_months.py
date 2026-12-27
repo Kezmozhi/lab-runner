@@ -95,7 +95,14 @@ def table_new(files, get, first, last):
     return pd.concat(F, ignore_index=True)
 
 
-def month_texts(R, sym):
+def says_something(b, n):
+    """short form (months blown up by a few hyped stocks): a comment stays when it has 90 characters, or names one of our stocks beside at least 4 more words, or
+    holds a number with a unit, a price or a time beside at least 3 more words"""
+    w = len(b.split())
+    return len(b) >= 90 or (bool(n) and w >= 5) or (w >= 4 and bool(re.search(r"[$%]|\d", b)))
+
+
+def month_texts(R, sym, short=False):
     """R: one month's items. Returns the discussions as texts, the counts"""
     R = R[R.author.fillna("").astype(str).str.lower() != "automoderator"].copy()
     n0 = len(R)
@@ -107,7 +114,7 @@ def month_texts(R, sym):
                   for k, n, s, x in zip(R.kind, R.nm, R["sub"], raw)]
     R["thread"] = np.where(R.kind == "post", R.id, R.link.fillna("").astype(str).str.replace("t3_", "", regex=False))
     R = R.sort_values(["t", "id"], kind="stable")
-    copies = collections.Counter(x for x in R.body if len(x) >= 60)
+    copies = collections.Counter(x for x in R.body if len(x) >= 60); skipped = 0
     seen, out, per, taken = set(), [], collections.Counter(), 0
 
     def line(r, head):
@@ -116,6 +123,8 @@ def month_texts(R, sym):
             if b in seen:
                 return None
             seen.add(b); b += " (x%d)" % copies[b]
+        if short and len(b) > 2500:
+            b = b[:2500] + " [cut]"
         w = r.t.strftime("%d %H:%M")
         return ("### %s r/%s id%s by %s: %s" % (w, r.sub, r.id, who(r.author), b)) if head else "- %s %s: %s" % (w, who(r.author), b)
 
@@ -125,6 +134,10 @@ def month_texts(R, sym):
         whole = len(p) and bool(p.about.iloc[0])
         if not whole:
             on = np.flatnonzero([bool(x) for x in c.nm]); keep = sorted({j for i in on for j in range(max(0, i - 2), min(len(c), i + 3))}); c = c.iloc[keep]
+        if short:
+            c = c[[says_something(b, n) for b, n in zip(c.body, c.nm)]]
+            if len(p) and not len(c) and len(p.body.iloc[0]) < 200:
+                skipped += 1; continue
         L = [line(r, True) for r in p.itertuples()] or ["### (post of an earlier month) r/%s id%s" % (g["sub"].iloc[0], th)]
         L += [line(r, False) for r in c.itertuples()]
         L = [x for x in L if x]
@@ -133,7 +146,7 @@ def month_texts(R, sym):
             for s in set().union(*g.nm):
                 per[s] += 1
     return out, {"items": int(n0), "with_text": int(len(R)), "discussions": len(out), "lines_taken": int(taken), "characters": int(sum(map(len, out))),
-                 "stocks_named": len(per), "ordinary_words": sorted(words), "most_named": per.most_common(40), "copied_texts": int(sum(v > 1 for v in copies.values()))}
+                 "stocks_named": len(per), "short_form": bool(short), "discussions_left_out_as_short": skipped, "ordinary_words": sorted(words), "most_named": per.most_common(40), "copied_texts": int(sum(v > 1 for v in copies.values()))}
 
 
 def parts(texts):
@@ -167,7 +180,7 @@ def symbols(get, months):
 
 def main(argv=None):
     ap = argparse.ArgumentParser()
-    ap.add_argument("--first", required=True); ap.add_argument("--last", required=True); ap.add_argument("--out", required=True); ap.add_argument("--local")
+    ap.add_argument("--first", required=True); ap.add_argument("--last", required=True); ap.add_argument("--out", required=True); ap.add_argument("--local"); ap.add_argument("--short", action="store_true")
     a = ap.parse_args(argv)
     ms = [str(x) for x in pd.period_range(a.first, a.last, freq="M")]
     if a.local:
@@ -186,7 +199,7 @@ def main(argv=None):
         g = R[R.m == m]
         if not len(g):
             print(m, "no items", flush=True); continue
-        t, c = month_texts(g.drop(columns="m"), S[m]); P = parts(t); d = os.path.join(a.out, m); os.makedirs(d, exist_ok=True)
+        t, c = month_texts(g.drop(columns="m"), S[m], a.short); P = parts(t); d = os.path.join(a.out, m); os.makedirs(d, exist_ok=True)
         c.update(month=m, parts=len(P), symbols=len(S[m]), days=int(g.t.dt.date.nunique()), subs={str(k): int(v) for k, v in g["sub"].value_counts().items()}, universe_columns=cols)
         for i, x in enumerate(P):
             open(os.path.join(d, "part_%02d.txt" % i), "w").write(x)

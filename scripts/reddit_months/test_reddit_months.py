@@ -24,6 +24,13 @@ def test_whole():
     y = open(o + "/2026-11/part_00.txt").read(); assert y.count("same advert") == 1 and "(x2)" in y and "03 08:00" in y
 
 
+def test_short():
+    t = pd.Timestamp("2026-10-05 08:00"); D = pd.DataFrame([dict(id=i, kind=k, sub="pennystocks", author="a", link=l, t=t, text=x) for i, k, l, x in
+        [("p", "post", None, "ABCD run\n" + "y " * 1500), ("a", "comment", "t3_p", "lol"), ("b", "comment", "t3_p", "sold half at 3.10 today"), ("q", "post", None, "ABCD\n")]])
+    x, c = M.month_texts(D, {"ABCD"}, True); assert len(x) == 1 and "lol" not in x[0] and "3.10" in x[0] and "[cut]" in x[0] and c["discussions_left_out_as_short"] == 1
+    assert len(M.month_texts(D, {"ABCD"})[0]) == 2
+
+
 def test_words():
     w = M.plain_words(["the edge is near", "an edge", "edge", "EDGE", "RETO RETO", "NEAR"], {"EDGE", "RETO", "NEAR"})
     assert w == {"EDGE"} and M.named("EDGE RETO PC $PC $EDGE", {"EDGE", "RETO", "PC"}, w) == {"EDGE", "RETO", "PC"} and M.named("EDGE PC", {"EDGE", "PC"}, w) == set()
@@ -34,4 +41,4 @@ def test_parts():
 
 
 if __name__ == "__main__":
-    test_whole(); test_words(); test_parts(); print("ok")
+    test_whole(); test_short(); test_words(); test_parts(); print("ok")

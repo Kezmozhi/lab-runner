@@ -6,6 +6,7 @@ on:
     inputs:
       first: { description: "first month, YYYY-MM", required: true }
       last: { description: "last month, YYYY-MM", required: true }
+      short: { description: "yes: short form, in reddit_reading_short_v1", required: false, default: "no" }
 permissions:
   contents: read
 concurrency: { group: reddit-months, cancel-in-progress: false }
@@ -13,7 +14,7 @@ jobs:
   texts:
     runs-on: ubuntu-latest
     timeout-minutes: 90
-    env: { A: "${{ inputs.first }}", B: "${{ inputs.last }}" }
+    env: { A: "${{ inputs.first }}", B: "${{ inputs.last }}", F: "${{ inputs.short == 'yes' && '--short' || '' }}", D: "${{ inputs.short == 'yes' && 'reddit_reading_short_v1' || 'reddit_reading_v2' }}" }
     steps:
       - run: for m in "$A" "$B"; do printf '%s' "$m" | grep -qE '^20(1[89]|2[0-6])-(0[1-9]|1[0-2])$' || exit 1; done
       - uses: actions/checkout@v4
@@ -21,10 +22,10 @@ jobs:
       - name: Texts
         env: { HF_TOKEN: "${{ secrets.HF_TOKEN }}", HF_HUB_DISABLE_PROGRESS_BARS: "1" }
         run: |
-          python3 scripts/reddit_months/reddit_months.py --first "$A" --last "$B" --out "$RUNNER_TEMP/o" 2> "$RUNNER_TEMP/err" || { grep -oE '^[A-Za-z.]+(Error|Exception|Interrupt)' "$RUNNER_TEMP/err" | tail -1; grep -oE 'line [0-9]+, in [a-z_]+' "$RUNNER_TEMP/err" | tail -4; exit 1; }
+          python3 scripts/reddit_months/reddit_months.py --first "$A" --last "$B" --out "$RUNNER_TEMP/o" $F 2> "$RUNNER_TEMP/err" || { grep -oE '^[A-Za-z.]+(Error|Exception|Interrupt)' "$RUNNER_TEMP/err" | tail -1; grep -oE 'line [0-9]+, in [a-z_]+' "$RUNNER_TEMP/err" | tail -4; exit 1; }
           python3 - > /dev/null 2>&1 <<'P' || { echo "upload failed"; exit 1; }
           import os
           from huggingface_hub import HfApi
-          HfApi(token=os.environ["HF_TOKEN"]).upload_folder(folder_path=os.environ["RUNNER_TEMP"] + "/o", path_in_repo="reddit_reading_v2", repo_id="Kemo2026/microcap-research-archive", repo_type="dataset", commit_message="Reddit reading texts")
+          HfApi(token=os.environ["HF_TOKEN"]).upload_folder(folder_path=os.environ["RUNNER_TEMP"] + "/o", path_in_repo=os.environ["D"], repo_id="Kemo2026/microcap-research-archive", repo_type="dataset", commit_message="Reddit reading texts")
           P
           echo stored

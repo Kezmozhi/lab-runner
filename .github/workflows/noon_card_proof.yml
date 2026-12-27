@@ -11,7 +11,7 @@ jobs:
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
-        with: { repository: Kemo-Stock/microcap-signal-lab-data, ref: a452f19a470e2dc5c9bd02dc3e4070808d519331, token: "${{ secrets.LAB_REPO_TOKEN }}", path: card, persist-credentials: false, sparse-checkout: code }
+        with: { repository: Kemo-Stock/microcap-signal-lab-data, ref: 7e62d55b2d80378d5d487ac09bef04b0d6e729ec, token: "${{ secrets.LAB_REPO_TOKEN }}", path: card, persist-credentials: false, sparse-checkout: code }
       - uses: actions/checkout@v4
         with: { repository: Kemo-Stock/microcap-signal-lab-data, ref: 8fad80f0b4d3beb35ffd477cce32a4d2eacaf82b, token: "${{ secrets.LAB_REPO_TOKEN }}", path: count, persist-credentials: false, sparse-checkout: code/lab }
       - uses: actions/setup-python@v5

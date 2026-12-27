@@ -6,7 +6,7 @@ on:
     inputs:
       first: { description: "first month, YYYY-MM", required: true }
       last: { description: "last month, YYYY-MM", required: true }
-      short: { description: "yes: short form, in reddit_reading_short_v1", required: false, default: "no" }
+      short: { description: "yes: short form, in reddit_reading_short_v1; extra: discussions about small stocks that name none, in reddit_reading_extra_v1", required: false, default: "no" }
 permissions:
   contents: read
 concurrency: { group: reddit-months, cancel-in-progress: false }
@@ -14,7 +14,7 @@ jobs:
   texts:
     runs-on: ubuntu-latest
     timeout-minutes: 90
-    env: { A: "${{ inputs.first }}", B: "${{ inputs.last }}", F: "${{ inputs.short == 'yes' && '--short' || '' }}", D: "${{ inputs.short == 'yes' && 'reddit_reading_short_v1' || 'reddit_reading_v2' }}" }
+    env: { A: "${{ inputs.first }}", B: "${{ inputs.last }}", F: "${{ inputs.short == 'yes' && '--short' || inputs.short == 'extra' && '--extra' || '' }}", D: "${{ inputs.short == 'yes' && 'reddit_reading_short_v1' || inputs.short == 'extra' && 'reddit_reading_extra_v1' || 'reddit_reading_v2' }}" }
     steps:
       - run: for m in "$A" "$B"; do printf '%s' "$m" | grep -qE '^20(1[89]|2[0-6])-(0[1-9]|1[0-2])$' || exit 1; done
       - uses: actions/checkout@v4

@@ -102,7 +102,20 @@ def says_something(b, n):
     return len(b) >= 90 or (bool(n) and w >= 5) or (w >= 4 and bool(re.search(r"[$%]|\d", b)))
 
 
-def month_texts(R, sym, short=False):
+TALK = re.compile(r"low[- ]float|small[- ]?caps?\b|micro[- ]?caps?\b|nano[- ]?caps?\b|penny stocks?|pennies|pre[- ]?market|gappers?\b|gap(?:ped|s)? up|reverse split|offerings?\b|dilut|\bhalt|short squeeze|\bfloat\b|runners?\b|pump and dump|level 2|hotkeys?|stop[- ]loss|scanner", re.I)
+
+
+def talk_threads(R, hit):
+    """the extra pages: discussions that name none of our stocks but speak of trading them (three different words of TALK), or stand in a small-stock forum"""
+    out = set()
+    for th, g in R[~R.thread.isin(hit)].groupby("thread", sort=False):
+        w = {x.lower() for b in g.body for x in TALK.findall(b)}
+        if len(w) >= 3 or (g["sub"].iloc[0] in SMALL_SUBS and sum(map(len, g.body)) >= 200):
+            out.add(th)
+    return out
+
+
+def month_texts(R, sym, short=False, extra=False):
     """R: one month's items. Returns the discussions as texts, the counts"""
     R = R[R.author.fillna("").astype(str).str.lower() != "automoderator"].copy()
     n0 = len(R)
@@ -129,9 +142,11 @@ def month_texts(R, sym, short=False):
         return ("### %s r/%s id%s by %s: %s" % (w, r.sub, r.id, who(r.author), b)) if head else "- %s %s: %s" % (w, who(r.author), b)
 
     hit = set(R.thread[[bool(x) for x in R.nm]])
+    if extra:
+        hit = talk_threads(R, hit)
     for th, g in sorted(R[R.thread.isin(hit)].groupby("thread", sort=False), key=lambda z: z[1].t.iloc[0]):
         p, c = g[g.kind == "post"], g[g.kind != "post"]
-        whole = len(p) and bool(p.about.iloc[0])
+        whole = extra or (len(p) and bool(p.about.iloc[0]))
         if not whole:
             on = np.flatnonzero([bool(x) for x in c.nm]); keep = sorted({j for i in on for j in range(max(0, i - 2), min(len(c), i + 3))}); c = c.iloc[keep]
         if short:
@@ -180,7 +195,7 @@ def symbols(get, months):
 
 def main(argv=None):
     ap = argparse.ArgumentParser()
-    ap.add_argument("--first", required=True); ap.add_argument("--last", required=True); ap.add_argument("--out", required=True); ap.add_argument("--local"); ap.add_argument("--short", action="store_true")
+    ap.add_argument("--first", required=True); ap.add_argument("--last", required=True); ap.add_argument("--out", required=True); ap.add_argument("--local"); ap.add_argument("--short", action="store_true"); ap.add_argument("--extra", action="store_true")
     a = ap.parse_args(argv)
     ms = [str(x) for x in pd.period_range(a.first, a.last, freq="M")]
     if a.local:
@@ -199,7 +214,7 @@ def main(argv=None):
         g = R[R.m == m]
         if not len(g):
             print(m, "no items", flush=True); continue
-        t, c = month_texts(g.drop(columns="m"), S[m], a.short); P = parts(t); d = os.path.join(a.out, m); os.makedirs(d, exist_ok=True)
+        t, c = month_texts(g.drop(columns="m"), S[m], a.short, a.extra); P = parts(t); d = os.path.join(a.out, m); os.makedirs(d, exist_ok=True)
         c.update(month=m, parts=len(P), symbols=len(S[m]), days=int(g.t.dt.date.nunique()), subs={str(k): int(v) for k, v in g["sub"].value_counts().items()}, universe_columns=cols)
         for i, x in enumerate(P):
             open(os.path.join(d, "part_%02d.txt" % i), "w").write(x)

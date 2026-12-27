@@ -1,35 +1,95 @@
-name: Zero-gap blind spots audit (one-off)
-# 14 Dec 2026: counts per unit for the sources the completeness guard did not check yet (SEC 8-K items, 13D/G, Form 25, short interest
-# by settlement date, news first-seen stamps). Input files only: no outcome, list or performance file. Counts only in this public log.
-# On a push to its own branch: read-only report (table + artifact). After merge, a manual start with write=true writes the backfill
-# manifests (ops/manifests/<source>/<stamp>_backfill.jsonl) in ONE archive commit. Secrets (names only): HF_TOKEN. Research only.
+name: Noon card trial (nothing saved)
 on:
-  push:
-    branches: [blindspots-audit-1214]
-    paths: [scripts/blindspots_audit.py, .github/workflows/blindspots_audit.yml]
-  workflow_dispatch:
-    inputs:
-      write: { description: "write the backfill manifests to the archive (true/false)", default: "false" }
+  workflow_dispatch: {}
 permissions:
   contents: read
 concurrency:
-  group: blindspots-audit
+  group: lab-noon-card-trial
   cancel-in-progress: false
 jobs:
-  audit:
+  noon:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
+        with: { repository: Kemo-Stock/microcap-signal-lab-data, ref: noon-card-1227, token: "${{ secrets.LAB_REPO_TOKEN }}", path: live-code, persist-credentials: false, sparse-checkout: "code\ndocs/noon_card" }
+      - uses: actions/checkout@v4
+        with: { repository: Kemo-Stock/microcap-signal-lab-data, ref: checkpoint1, token: "${{ secrets.LAB_REPO_TOKEN }}", path: records, sparse-checkout: "data/live/noon_card\ndata/live/night" }
       - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-      - run: pip install -q pandas pyarrow huggingface_hub
-      - name: Count
+        with: { python-version: "3.13" }
+      - run: pip install --quiet -r live-code/code/live/requirements-ci.txt
+      - name: Names, first prices, results (one public line of counts)
+        id: rows
         env:
-          HF_TOKEN: ${{ secrets.HF_TOKEN }}
-        run: python3 -I scripts/blindspots_audit.py out ${{ github.event.inputs.write == 'true' && '--write' || '' }}
-      - uses: actions/upload-artifact@v4
-        with:
-          name: blindspots-audit
-          path: out
+          ALPACA_KEY_ID: ${{ secrets.ALPACA_KEY_ID }}
+          ALPACA_SECRET: ${{ secrets.ALPACA_SECRET }}
+          RADAR_LIVE_DIR: ${{ github.workspace }}/records/data/live
+        run: |
+          rc=0
+          python live-code/code/live/noon_card.py > "$RUNNER_TEMP/out" 2>/dev/null || rc=$?
+          grep '^NOON ' "$RUNNER_TEMP/out" | tee -a "$GITHUB_STEP_SUMMARY" || echo "no line from the program"
+          echo "rc=$rc" >> "$GITHUB_OUTPUT"
+      - name: Trial on past sessions
+        env:
+          ALPACA_KEY_ID: ${{ secrets.ALPACA_KEY_ID }}
+          ALPACA_SECRET: ${{ secrets.ALPACA_SECRET }}
+          RADAR_LIVE_DIR: ${{ github.workspace }}/records/data/live
+        run: |
+          python - 2>/dev/null <<'TRIAL' | grep -E '^(NOON|TRIAL) '
+          """trial: the recorder on past sessions, nothing saved. Counts and words only."""
+          import os, sys, time, traceback
+          sys.path.insert(0, "live-code/code/live")
+          import numpy as np, pandas as pd
+          import noon_card as NC
+          NC.START = "2026-12-22"
+          seen = []
+          real = NC.evening_names
+          def spy(B, close, half):
+              E = real(B, close, half); s = NC.CLOSE_HALF if half else NC.CLOSE
+              late = B[B["slot"] > s]
+              E2 = real(B[B["slot"] != s].reset_index(drop=True), close, half)
+              has = np.isin(np.arange(len(close)), late["row"])
+              seen.append((len(close), int(E["seen"].sum()), int(E["up"].sum()), int((E["up"] & E2["up"]).sum()), int((E["up"] & has).sum())))
+              return E
+          NC.evening_names = spy
+          apis = []
+          mk = NC.client
+          def client():
+              a = mk(); apis.append(a); return a
+          NC.client = client
+          for k, now in enumerate(["2026-12-22T09:20Z", "2026-12-23T09:20Z", "2026-12-23T10:20Z", "2026-12-24T09:20Z", "2026-12-28T09:20Z"], 1):
+              t = time.time(); n0 = len(seen)
+              try:
+                  rc = NC.run(now=pd.Timestamp(now), sleep=lambda s: None)
+              except BaseException as e:
+                  tb = e.__traceback__
+                  while tb.tb_next: tb = tb.tb_next
+                  print("TRIAL start %d raised %s line %d" % (k, type(e).__name__, tb.tb_lineno)); continue
+              print("TRIAL start %d exit %d, %d s, requests %d" % (k, rc, time.time() - t, sum(a.n for a in apis)))
+              for s in seen[n0:]:
+                  print("TRIAL looked at %d, judged %d, names %d; still names without the closing bar %d; with a bar after it %d" % s)
+          R = NC.read_file(); D = NC.days_of(R)
+          print("TRIAL day words", [r["status"] for r in D.values()], "groups", pd.Series([r["group"] for r in R if r["kind"] == "name"]).value_counts().to_dict())
+          o = [r for r in R if r["kind"] == "outcome"]
+          print("TRIAL outcomes", pd.Series([r["status"] for r in o]).value_counts().to_dict(), "rose", sum(r["rose_30"] == "1" for r in o), "state", NC.verdict(R))
+          nm = [r for r in R if r["kind"] == "name"]; print("TRIAL doubles", len(nm) - len({(r["session"], r["stock_id"]) for r in nm}), "first price before 4:15 or evening not the last session", sum(1 for r in nm if (r["first_utc"] and r["first_utc"][11:16] < "09:15") or pd.Timestamp(r["evening"]) != NC.RC.sessions_before(r["session"], 1)[0]))
+          import json; json.dumps(NC.site_json(R), allow_nan=False); print("TRIAL site file ok")
+          TRIAL
+      - name: Save the rows (lab checkpoint1)
+        working-directory: records
+        run: |
+          git config user.name "lab-noon-card"
+          git config user.email "actions@users.noreply.github.com"
+          [ -d data/live/noon_card ] && git add --sparse data/live/noon_card
+          if git diff --cached --quiet; then echo "no new rows"; exit 0; fi
+          git commit -q -m "Noon card: names and results (lab-runner; research only, not trading advice) [skip ci]"
+          for i in 1 2 3 4; do
+            if git pull --rebase -q origin checkpoint1 && git push --dry-run -q origin HEAD:checkpoint1; then echo 'TRIAL push would be accepted'; exit 0; fi
+            git rebase --abort 2>/dev/null || true
+            sleep $((10 * i))
+          done
+          echo "::error::could not push the rows to checkpoint1; a later start the same day records them again"; exit 1
+      - name: Red when something was not read
+        if: steps.rows.outputs.rc != '0'
+        run: |
+          echo "::error::$(grep '^NOON ' "$RUNNER_TEMP/out" || echo 'the program ended without a line')"; exit 1

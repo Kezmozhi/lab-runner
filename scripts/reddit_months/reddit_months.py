@@ -1,8 +1,8 @@
 """Reading texts of the lab's Reddit archive, month by month (New York days). For READING only: no model is trained on it, nothing of it enters a ranking,
 no outcome or price is read (the market value of a stock is used only to know whether it is under $300M that month).
 A discussion is taken when its post or one of its comments names a micro or nano cap of the lab that month:
-  post names one, or the discussion has at most 60 comments: post and every comment;
-  a long discussion where only comments name one: the post, those comments and the two before and after each.
+  a post about one (in its title or with a $, or any post naming one in a small-stock forum): post and every comment;
+  otherwise (a comment names one, or a long post in passing): the post, those comments and the two before and after each.
 Left out: AutoModerator, deleted items, empty texts; the second copy of a text of 60 characters or more is counted (xN), not repeated.
 Accounts are codes; links, user names, addresses and numbers of telephones are masked. The public print holds a month and counts.
 usage: python3 reddit_months.py --first YYYY-MM --last YYYY-MM --out FOLDER [--local DIR]"""
@@ -11,17 +11,32 @@ import numpy as np, pandas as pd
 
 REPO = "Kemo2026/microcap-research-archive"
 META, TEXTS, UNI = "stage1/records/reddit.parquet", "sandbox_backup_2026-11-10/lab/s1/records/reddit_text.parquet", "stage1/universe_daily.parquet"
-CAP, SMALL, PART = 3e8, 60, 75000
+CAP, PART = 3e8, 75000
 STOP = set("""A I AI ALL AM AN AND ANY API APR APY ARE AS AT ATH ATM AUG BE BIG BUY BY CAN CEO CFO COO CTO CPI DAY DCA DD DEC DM DO DTE EDIT EOD EPS ER ET ETA
 ETF EU EV EVER EVERY FAQ FDA FEB FED FOMC FOMO FOR FREE FUD FY FYI GAIN GDP GET GO GOOD GREAT HAS HE HOD HOLD HOPE HUGE HOT IMO IN IPO IRA IRS IS IT ITM IV JAN
 JUL JUN JUST LFG LLC LMAO LOD LOL LOVE LOW MACD MAR MAY ME MOASS MOON MY NAV NDA NEW NEXT NFA NICE NO NOT NOV NOW NSFW NYSE OCT OF OG OK ON ONE OPEN OR OTC OTM OUT
 PDT PE PLAY PM PMI POST PR PT PUT REAL RED RH ROI RS RSI RUN SAFE SEC SEE SELL SEP SHE SO SP STAY STOP SURE TA TD TF THE TLDR TO TOP TRUE TV UK UP US USA USD VERY
-VWAP WAY WE WHEN WHO WHY WIN WSB WTF YES YOLO YOU YOUR YTD TP TE RR RIP LONG SHORT CASH GLOBAL PUMP DUMP LIVE FUND LAND PLUS LIFE CARE""".split())
+VWAP WAY WE WHEN WHO WHY WIN WSB WTF YES YOLO YOU YOUR YTD TP TE RR RIP LONG SHORT CASH GLOBAL PUMP DUMP LIVE FUND LAND PLUS LIFE CARE LINK PC CIA NYC DYOR MSS NC MF TIL III AZ AP VS AKA MB HERE HIT HOUR MOVE GAME BOOM PARA
+AC CA CT DC FL GA IL LA MA MD MI MN MO MS NB ND NE NH NM NV OH PA RI SC SD TN TX UT VA WA WI WV WY EST PST CST UTC ID IP HR IQ ML LLM GPU CPU SSD RAM USB EM ED IE EG FX KPI
+MRI CT NIH CDC DOJ FBI NSA EPA DOE DOD NASA UN NATO WW GG WP LMK IDK IMHO TBH SMH BRO BTC ETH SOL XRP HODL DRS FTD SI FF BB HL HH LL LH PB PS PP PO""".split())
+SMALL_SUBS = set("""pennystocks 10xPennyStocks RobinHoodPennyStocks Shortsqueeze SmallCapStocks Biotechplays UraniumSqueeze Wallstreetbetsnew SqueezePlays biotech_stocks""".split())
 cash_re, bare_re = re.compile(r"\$([A-Za-z]{1,5})\b"), re.compile(r"\b([A-Z]{2,5})\b")
 
 
-def named(text, sym):
-    return {x.upper() for x in cash_re.findall(text)} & sym | ({x for x in bare_re.findall(text) if x not in STOP} & sym)
+word_re = re.compile(r"[A-Za-z]{2,5}")
+
+
+def plain_words(texts, sym):
+    """symbols that people also write as an ordinary word (small letters at least as often as capitals): they count only with a $"""
+    n = collections.Counter(w for t in texts for w in word_re.findall(t)); low = collections.Counter()
+    for w, k in n.items():
+        if w != w.upper():
+            low[w.upper()] += k
+    return {s for s in sym if low[s] >= max(3, n[s])}
+
+
+def named(text, sym, words=frozenset()):
+    return {x.upper() for x in cash_re.findall(text) if x.upper() not in ("LINK", "SOL", "BTC", "ETH")} & sym | ({x for x in bare_re.findall(text) if x not in STOP and x not in words} & sym)
 
 
 def clean(s):
@@ -86,7 +101,10 @@ def month_texts(R, sym):
     n0 = len(R)
     R["body"] = [clean(x) for x in R.text.fillna("").astype(str)]
     R = R[~R.body.isin(["", "[deleted]", "[removed]"])]
-    R["nm"] = [named(x, sym) for x in R.text.fillna("").astype(str)]
+    raw = R.text.fillna("").astype(str); words = plain_words(raw, sym)
+    R["nm"] = [named(x, sym, words) for x in raw]
+    R["about"] = [k == "post" and bool(n) and (s in SMALL_SUBS or bool(named(x.split("\n")[0], sym, words)) or bool({y.upper() for y in cash_re.findall(x)} & n))
+                  for k, n, s, x in zip(R.kind, R.nm, R["sub"], raw)]
     R["thread"] = np.where(R.kind == "post", R.id, R.link.fillna("").astype(str).str.replace("t3_", "", regex=False))
     R = R.sort_values(["t", "id"], kind="stable")
     copies = collections.Counter(x for x in R.body if len(x) >= 60)
@@ -104,7 +122,7 @@ def month_texts(R, sym):
     hit = set(R.thread[[bool(x) for x in R.nm]])
     for th, g in sorted(R[R.thread.isin(hit)].groupby("thread", sort=False), key=lambda z: z[1].t.iloc[0]):
         p, c = g[g.kind == "post"], g[g.kind != "post"]
-        whole = len(c) <= SMALL or (len(p) and bool(p.nm.iloc[0]))
+        whole = len(p) and bool(p.about.iloc[0])
         if not whole:
             on = np.flatnonzero([bool(x) for x in c.nm]); keep = sorted({j for i in on for j in range(max(0, i - 2), min(len(c), i + 3))}); c = c.iloc[keep]
         L = [line(r, True) for r in p.itertuples()] or ["### (post of an earlier month) r/%s id%s" % (g["sub"].iloc[0], th)]
@@ -115,7 +133,7 @@ def month_texts(R, sym):
             for s in set().union(*g.nm):
                 per[s] += 1
     return out, {"items": int(n0), "with_text": int(len(R)), "discussions": len(out), "lines_taken": int(taken), "characters": int(sum(map(len, out))),
-                 "stocks_named": len(per), "most_named": per.most_common(40), "copied_texts": int(sum(v > 1 for v in copies.values()))}
+                 "stocks_named": len(per), "ordinary_words": sorted(words), "most_named": per.most_common(40), "copied_texts": int(sum(v > 1 for v in copies.values()))}
 
 
 def parts(texts):

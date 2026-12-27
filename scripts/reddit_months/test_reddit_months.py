@@ -24,9 +24,14 @@ def test_whole():
     y = open(o + "/2026-11/part_00.txt").read(); assert y.count("same advert") == 1 and "(x2)" in y and "03 08:00" in y
 
 
+def test_words():
+    w = M.plain_words(["the edge is near", "an edge", "edge", "EDGE", "RETO RETO", "NEAR"], {"EDGE", "RETO", "NEAR"})
+    assert w == {"EDGE"} and M.named("EDGE RETO PC $PC $EDGE", {"EDGE", "RETO", "PC"}, w) == {"EDGE", "RETO", "PC"} and M.named("EDGE PC", {"EDGE", "PC"}, w) == set()
+
+
 def test_parts():
     P = M.parts(["é" * 60000, "b" * 40000, "c"]); assert all(len(p.encode()) <= M.PART for p in P) and "".join(P).replace("\n", "").count("é") == 60000
 
 
 if __name__ == "__main__":
-    test_whole(); test_parts(); print("ok")
+    test_whole(); test_words(); test_parts(); print("ok")

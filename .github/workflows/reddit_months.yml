@@ -25,6 +25,6 @@ jobs:
           python3 - > /dev/null 2>&1 <<'P' || { echo "upload failed"; exit 1; }
           import os
           from huggingface_hub import HfApi
-          HfApi(token=os.environ["HF_TOKEN"]).upload_folder(folder_path=os.environ["RUNNER_TEMP"] + "/o", path_in_repo="reddit_reading_v1", repo_id="Kemo2026/microcap-research-archive", repo_type="dataset", commit_message="Reddit reading texts")
+          HfApi(token=os.environ["HF_TOKEN"]).upload_folder(folder_path=os.environ["RUNNER_TEMP"] + "/o", path_in_repo="reddit_reading_v2", repo_id="Kemo2026/microcap-research-archive", repo_type="dataset", commit_message="Reddit reading texts")
           P
           echo stored

@@ -58,7 +58,7 @@ jobs:
           n = os.environ["ROUND"]
           if "a111_rounds_v2/round_%s/result.json" % n not in f:
               sys.exit("there is no result to compare with")
-          if any("a111_recompute_v2/a111_recompute_round_%s" % n + x in f for x in (".json", ".md")):
+          if any("a111_recompute_v2/a111_recompute_round_%s" % {"2": "2_second"}.get(n, n) + x in f for x in (".json", ".md")):
               sys.exit("the comparison was made before")
           P
           set -- "$SHA" recompute "$RUNNER_TEMP/k"

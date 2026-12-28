@@ -11,7 +11,7 @@ CLOSED = ["2024-05-27", "2024-06-19", "2024-07-04", "2024-09-02", "2024-11-28", 
 CAP, WINDOW, NEAR, BESIDE = 60e6, 5, 10, (5, 10, 20)
 MORNING, EVENING, NIGHT_END = 9 * 60 + 25, 20 * 60 + 40, 20 * 60
 TOTALS, PLACES, DRAWS, SEED, PURGE = (30, 60, 100, 150), 20, 1000, 20261228, 5
-LINE_A, LINE_B, LINE_60, LINE_150 = 0.25, 15.0, 0.15, 0.30
+LINE_A, LINE_B, LINE_60, LINE_150 = 0.25, 9.0, 0.15, 0.30
 ZERO, NEVER, KEY = pd.Timestamp("2024-01-01"), 1 << 21, 1 << 22                              # times are whole minutes since ZERO; NEVER = no such time
 KNOWN = {"events": 9215, "V1": 672, "V4": 650}                                               # all six quarters, Day, under $60M: is it the right stored result?
 
@@ -268,7 +268,8 @@ def question_1(W, L, ev, old, C, draws):
         out["b"][size] = {"the_list": of(first(-c["range1"].to_numpy())), "at_random": {"per_100_before_10": spread(z[:, 0]), "per_100_before_30": spread(z[:, 1]), "draws": draws}, "all_candidates": of(np.ones(len(c), bool)), "the_list_with_round_2s_start": of(first(-c["range1"].to_numpy()), L.windows(e.assign(start=e["round_2s_start"]))), "candidates_a_day": float(len(c) / (L.last - L.first + 1)), "days_with_fewer_than_20": int((np.bincount(c["w"], minlength=L.shape[1])[L.first:L.last + 1] < PLACES).sum())}
     out["deepest_fall_within_5_sessions"] = "not stored in round 2's rows"
     a, b = out["a"]["under $60M"]["within_10"], out["b"]["under $60M"]["the_list"]["per_100_before_10"]
-    out["lines"] = {"a": bool(a is not None and a >= LINE_A), "b": bool(b is not None and b >= LINE_B)}
+    z = out["b"]["under $60M"]["at_random"]["per_100_before_10"]
+    out["lines"] = {"a": bool(a is not None and a >= LINE_A), "b": bool(b is not None and b >= LINE_B and z is not None and b > z[2])}
     return out
 
 

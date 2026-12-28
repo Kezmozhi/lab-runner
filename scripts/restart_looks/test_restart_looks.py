@@ -125,7 +125,7 @@ assert (of(8)["far"] == 0).all() and (of(9)["far"] == 0).all(), (of(8), of(9))  
 assert W.Q[0, a + 1] - W.Q[0, a] == 0 and W.Q[0, a + 2] - W.Q[0, a + 1] == 1
 q = T.question_1(W, T.Lists(W, F, Z), e, pd.DataFrame({"far": e["far"], "mcap": e["mcap"]}), pd.DataFrame({"s": [0, 0, 1], "w": [a + 3, a + 4, a + 4], "range1": [.5, .5, .4], "mcap": [3e7] * 3}), 10)
 share = ((e["far"] >= 1) & (e["far"] <= 10)).mean(); assert q["a"]["under $60M"]["within_10"] == share == 3 / len(e) and q["a"]["under $60M"]["within_20"] == 5 / len(e) and q["a"]["under $60M"]["within_5"] == 2 / len(e)
-assert q["b"]["under $60M"]["the_list"]["places"] == 3 and q["b"]["under $60M"]["the_list"]["before_10"] == 1 and q["lines"]["b"] and q["b"]["under $60M"]["at_random"]["per_100_before_10"][1] == 100 / 3        # named on two days, one spike: counted once
+assert q["b"]["under $60M"]["the_list"]["places"] == 3 and q["b"]["under $60M"]["the_list"]["before_10"] == 1 and not q["lines"]["b"] and q["b"]["under $60M"]["at_random"]["per_100_before_10"][1] == 100 / 3        # named on two days, one spike: counted once; no better than a random draw of the same names: line b not met
 
 up = np.ones((1, n, 5))                                                                                                                           # small steps, none of 10%: 1.30 at a touches; 1.55 is +30% only over a price from before that touch: no re-start
 for j, y in ((-2, 1.09), (-1, 1.19), (0, 1.30), (3, 1.41), (4, 1.55)):
@@ -160,7 +160,7 @@ for line, shift in (("day", 0), ("night", 1)):
     x = d[["stock", "date"]].assign(own="above", base=np.where(d["date"] <= T.LAST, "dxt", "below"), fresh=~hit, range1=np.where(hit, 1.0, 0.1), V1=np.where(f1, 1.0, 0.5 - s / 1000), V4=0.5 - s / 1000); x.loc[x["date"] < "2024-07-01", ["V1", "V4"]] = np.nan; sc[line] = x[(d["already"] != 1).to_numpy()].reset_index(drop=True)
 r = T.counts(Rw, sc, said(Rw, sc), 20); one, two = r["question_1"], r["question_2"]
 assert r["spikes"]["under $60M"]["spikes"] == len(spikes) and one["a"]["under $60M"]["within_10"] == 0.5 and one["a"]["under $60M"]["within_5"] == 0 and one["lines"]["a"]
-b = one["b"]["under $60M"]; assert b["the_list"]["before_10"] == len(again) and b["at_random"]["per_100_before_10"][0] < b["the_list"]["per_100_before_10"] and b["all_candidates"]["before_10"] == len(again)
+b = one["b"]["under $60M"]; assert one["lines"]["b"] == (b["the_list"]["per_100_before_10"] >= 9 and b["the_list"]["per_100_before_10"] > b["at_random"]["per_100_before_10"][2]); print("planted world, line b:", one["lines"]["b"]); assert b["the_list"]["before_10"] == len(again) and b["at_random"]["per_100_before_10"][0] < b["the_list"]["per_100_before_10"] and b["all_candidates"]["before_10"] == len(again)
 m = two["main: V1, all sizes compete"]; assert m["30"]["equal"]["share_before_10"] == 1.0 and m["30"]["one_list_alone_with_all_places"]["re-start"]["before_10"] == len(again) and all(two["lines"].values())
 assert m["30"]["shares_learned_on_the_first_half"]["second_half"]["share_before_10"] == 1.0
 flat = {k: v.assign(range1=0.1, V1=0.5 - v["stock"].str[1:].astype(int) / 1000 * -1) for k, v in sc.items()}                                          # the lists know nothing and name the stocks that never move

@@ -15,7 +15,7 @@ def chk(name, got, want):
     print("%s %s%s" % ("ok  " if got == want else "FAIL", name, "" if got == want else ": got %r, want %r" % (got, want)))
 
 
-T = tempfile.mkdtemp(); env = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@example.com", GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@example.com", GIT_CONFIG_GLOBAL="/dev/null")
+T = tempfile.mkdtemp(); env = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@example.com", GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@example.com", GIT_CONFIG_GLOBAL="/dev/null", GITHUB_OUTPUT=T + "/output")
 sh = lambda c, d=T: subprocess.run(["bash", "-e", "-c", c], cwd=d, env=env, capture_output=True, text=True)
 F = "data/live/noon_card/noon_card.csv"
 write = lambda d, t, f=F: (os.makedirs(os.path.dirname(os.path.join(T, d, f)), exist_ok=True), open(os.path.join(T, d, f), "a").write(t))

@@ -33,6 +33,10 @@ SLOTS = [
     ("runner:lab_refill.yml", "06:47", (1, 2, 3, 4, 5), 0),
     ("runner:no_list_nightly.yml", "08:15", (1, 2, 3, 4, 5), 0),    # (24 Dec 2026) after the intake, the Shariah screen and the option bars
     ("runner:lab_reach.yml", "09:20", (1, 2, 3, 4, 5), 0),          # (26 Dec 2026) the reach record; a second start does nothing
+    # (27 Dec 2026) the noon card from 4:20 New York: 08:20 UTC in summer, 09:20 in winter; 10:20 tries a failed morning again. It checks the hour itself and records a day once
+    ("runner:lab_noon_card.yml", "08:20", (0, 1, 2, 3, 4), 0),
+    ("runner:lab_noon_card.yml", "09:20", (0, 1, 2, 3, 4), 0),
+    ("runner:lab_noon_card.yml", "10:20", (0, 1, 2, 3, 4), 0),
     ("runner:lab_dossier.yml", "14:40", (0, 1, 2, 3, 4), 40),
     ("runner:lab_weekly_inputs.yml", "13:17", (5,), 0),
     ("runner:lab_minute_history.yml", "03:23", (6,), 120),

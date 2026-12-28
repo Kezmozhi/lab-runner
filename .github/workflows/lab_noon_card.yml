@@ -1,0 +1,73 @@
+name: Noon card, names and results (runner; prices only)
+# On weekdays from 4:20 New York: the stocks under $60M that ended the evening 10% or more over the close, their first price from 4:15, and yesterday's results
+# (the lab's code/live/noon_card.py, branch live; rules: docs/noon_card/RULES.md there). Prices only: no trade is simulated, nothing is ranked, no list changes.
+# Rows: data/live/noon_card/ on checkpoint1, one commit a day; that path starts no workflow of the lab and no deploy.
+# 4:20 New York is 08:20 UTC in summer and 09:20 in winter: both are tried, the program does nothing before 4:20 New York and nothing twice. The guard's third
+# start (10:20) tries a failed morning again. It waits until 4:36 for the first price, because prices come 15 minutes late.
+# This log is public: one line of counts. Research only, not trading advice.
+on:
+  schedule:
+    - cron: "20 8 * * 1-5"
+    - cron: "20 9 * * 1-5"
+  workflow_dispatch: {}
+permissions:
+  contents: read
+concurrency:
+  group: lab-noon-card
+  cancel-in-progress: false
+jobs:
+  noon:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with: { repository: Kemo-Stock/microcap-signal-lab-data, ref: live, token: "${{ secrets.LAB_REPO_TOKEN }}", path: live-code, persist-credentials: false, sparse-checkout: "code\ndocs/noon_card" }
+      - uses: actions/checkout@v4
+        with: { repository: Kemo-Stock/microcap-signal-lab-data, ref: checkpoint1, token: "${{ secrets.LAB_REPO_TOKEN }}", path: records, sparse-checkout: "data/live/noon_card\ndata/live/night" }
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.13" }
+      - run: pip install --quiet -r live-code/code/live/requirements-ci.txt
+      - name: Names, first prices, results (one public line of counts)
+        id: rows
+        env:
+          ALPACA_KEY_ID: ${{ secrets.ALPACA_KEY_ID }}
+          ALPACA_SECRET: ${{ secrets.ALPACA_SECRET }}
+          RADAR_LIVE_DIR: ${{ github.workspace }}/records/data/live
+        run: |
+          rc=0
+          python live-code/code/live/noon_card.py > "$RUNNER_TEMP/out" 2>/dev/null || rc=$?
+          grep '^NOON ' "$RUNNER_TEMP/out" | tee -a "$GITHUB_STEP_SUMMARY" || echo "no line from the program"
+          echo "rc=$rc" >> "$GITHUB_OUTPUT"
+      - name: Save the rows (lab checkpoint1)
+        working-directory: records
+        run: |
+          git config user.name "lab-noon-card"
+          git config user.email "actions@users.noreply.github.com"
+          [ -d data/live/noon_card ] && git add --sparse data/live/noon_card
+          if git diff --cached --quiet; then echo "no new rows"; exit 0; fi
+          git commit -q -m "Noon card: names and results (lab-runner; research only, not trading advice) [skip ci]"
+          for i in 1 2 3 4; do
+            if git pull --rebase -q origin checkpoint1 && git push -q origin HEAD:checkpoint1; then exit 0; fi
+            git rebase --abort 2>/dev/null || true
+            sleep $((10 * i))
+          done
+          echo "::error::could not push the rows to checkpoint1; a later start the same day records them again"; exit 1
+      # Off until the owner puts the card on the site: repository variable NOON_CARD_SITE = yes
+      - name: The site's file (private data store)
+        if: vars.NOON_CARD_SITE == 'yes'
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          HF_HUB_DISABLE_PROGRESS_BARS: "1"
+          RADAR_LIVE_DIR: ${{ github.workspace }}/records/data/live
+        run: |
+          pip install --quiet huggingface_hub
+          python live-code/code/live/noon_card.py --site "$RUNNER_TEMP/noon_card.json" 2>/dev/null || { echo "::error::the site's file was not written"; exit 1; }
+          F="$RUNNER_TEMP/noon_card.json" python - > /dev/null 2>&1 <<'PY' || { echo "::error::the site's file was not stored"; exit 1; }
+          import os
+          from huggingface_hub import HfApi
+          HfApi(token=os.environ["HF_TOKEN"]).upload_file(path_or_fileobj=os.environ["F"], path_in_repo="latest/noon_card.json", repo_id="Kemo2026/spike-radar-web", repo_type="dataset", commit_message="noon card")
+          PY
+      - name: Red when something was not read
+        if: steps.rows.outputs.rc != '0'
+        run: |
+          echo "::error::$(grep '^NOON ' "$RUNNER_TEMP/out" || echo 'the program ended without a line')"; exit 1

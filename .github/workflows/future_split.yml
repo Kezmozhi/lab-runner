@@ -1,0 +1,16 @@
+name: An input that knows later splits, one count
+# scripts/future_split/RULES.md. Reads stored rows of the workshop months once and stores one table of totals in the private archive. This public log prints one word.
+on: workflow_dispatch
+permissions: { contents: read }
+concurrency: { group: future_split, cancel-in-progress: false }
+jobs:
+  read:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.13" }
+      - run: pip install --quiet huggingface_hub scikit-learn pyarrow pandas==2.3.3 numpy==2.1.3 && python3 scripts/future_split/test_future_split.py > /dev/null
+      - env: { HF_TOKEN: "${{ secrets.HF_TOKEN }}", HF_HUB_DISABLE_PROGRESS_BARS: "1" }
+        run: python3 scripts/future_split/future_split.py 2> /tmp/err || { grep -oE '[A-Za-z]+(Error|Exception)' /tmp/err | tail -1; exit 1; }

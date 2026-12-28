@@ -11,7 +11,7 @@ def world(lift, few=True):
     d["date"], d["night"] = days[d["t"]], days[d["t"]] - pd.offsets.BDay(1); e = d["i"].map(eff); k = d["t"] - e + 1; fresh_split = k.between(1, 20)
     base = 0.1; hit = g.random(len(d)) < np.where(fresh_split, base * lift, base)
     after = (d["night"] >= days[e.fillna(0).astype(int)]) & e.notna(); shares = np.where(after, 1e6 if few else 5e6, 2e7 if few else 1e8)      # 20 old for one new
-    d["close"] = 1.0; d["mcap"] = shares * d["close"]; d["touch30"], d["touch100"], d["best_move"], d["crosses_a_split"], d["fresh"], d["why"], d["vol20"] = hit.astype(float), 0.0, 0.1, 0.0, True, "ranked", g.random(len(d))
+    d["close"] = 1.0; d["mcap"] = shares * d["close"]; d["touch30"], d["touch100"], d["best_move"], d["crosses_a_split"], d["sessions_not_covered"], d["fresh"], d["why"], d["vol20"] = hit.astype(float), 0.0, 0.1, 0.0, 0.0, True, "ranked", g.random(len(d))
     d["first_10"] = np.where(hit, d["date"] + pd.Timedelta(hours=11), pd.NaT); d["first_10"] = pd.to_datetime(d["first_10"])
     sp = pd.DataFrame([("S%03d" % i, days[x], 20.0) for i, x in eff.items()], columns=["stock", "eff", "ratio"])
     return d.drop(columns=["i", "t"]), sp, eff
@@ -28,4 +28,13 @@ two = pd.concat([s, pd.DataFrame([("S%03d" % i, days[eff[i] + 1], 20.0)], column
 odd = pd.concat([s, pd.DataFrame([("S%03d" % i, days[eff[i] + 1], 15.0)], columns=s.columns)]); y = T.mark(a, odd, cal); y = y[y["stock"] == "S%03d" % i]; assert y["doubtful"].sum() == 20 and y["k"].isna().all()
 fwd = s.assign(ratio=0.05); assert T.mark(a, fwd, cal)["k"].isna().all()                                                                                   # a forward split is none
 late = a.copy(); late.loc[late["date"] < "2024-07-01", "touch30"] = 1.0; assert T.table(late, s, 50)["main"] == r["main"]                                       # nothing before July is read
+import json, tempfile
+with tempfile.TemporaryDirectory() as f:                                                                                                                     # the whole program on files as the archive writes them: split_ratio = new shares for one old
+    x = lambda p: os.path.join(f, os.path.basename(p)); a.drop(columns="vol20").to_parquet(x("day_all_rows.parquet")); a[["stock", "date", "vol20"]].to_parquet(x("day_scores.parquet"))
+    a[["stock", "date"]].assign(sid=a["stock"]).rename(columns={"stock": "stock_id"}).to_parquet(x("universe_daily.parquet")); s.rename(columns={"stock": "sid"}).assign(split_ratio=1 / s["ratio"]).drop(columns="ratio").to_parquet(x("splits.parquet"))
+    T.main(x, x("r.json")); z = json.load(open(x("r.json"))); assert z["stays"] and z["main"]["rows"] == r["main"]["rows"]
+gone = a.copy(); one = T.mark(a, s, cal)["k"].to_numpy() == 1; gone.loc[one, "vol20"] = np.nan; gone.loc[one, "why"] = "fresh_split"
+y = T.table(gone, s, 50); assert y["by_session"]["1"]["rows"] >= 0.95 * r["by_session"]["1"]["rows"] and y["counts"]["group"]["fresh_split"] > 0                  # the split day keeps its place
+hole = a.copy(); hole["sessions_not_covered"] = (g.random(len(a)) < 0.5) * 1.0; hole.loc[(hole["sessions_not_covered"] > 0) & (hole["touch30"] == 0), "touch30"] = np.nan
+assert abs(T.table(hole, s, 50)["main"]["touch30"] - r["main"]["touch30"]) < 0.04                                                                        # a touch on half-covered days does not lift the rate
 print("ok")

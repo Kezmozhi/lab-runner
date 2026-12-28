@@ -49,17 +49,21 @@ def rate(x, like):
 
 def table(rows, splits, draws=2000):
     cal = pd.DatetimeIndex(np.sort(rows["date"].unique()))
-    a = mark(rows, splits, cal); n = {"rows_all": int(len(a))}
-    a = a[(a["date"] >= FIRST) & (a["date"] <= LAST) & (a["mcap"] < CAP)]; n["under_60M"] = int(len(a))
+    a = mark(rows, splits, cal).sort_values(["stock", "date"]); n = {"rows_all": int(len(a))}
+    t = pd.Series(cal.searchsorted(pd.DatetimeIndex(a["date"])), index=a.index); last = t.where(a["vol20"].notna()).groupby(a["stock"]).ffill()
+    a["vol20"] = a.groupby("stock")["vol20"].ffill().where(t - last <= 5)
+    a = a[(a["date"] >= FIRST) & (a["date"] <= LAST) & (a["mcap"] < CAP)].copy(); n["under_60M"] = int(len(a))
+    a["v"] = np.ceil(a.groupby("date")["vol20"].rank(pct=True) * 3).fillna(0).astype(int); a["tenth"] = np.ceil(a.groupby("date")["vol20"].rank(pct=True) * 10).fillna(0).astype(int)
+    n["group"] = {str(k): int(v) for k, v in a.loc[a["k"].between(1, SPAN) & (a["shares"] < MAIN) & ~a["doubtful"], "why"].value_counts().items()}
     n["doubtful_split"] = int(a["doubtful"].sum()); a = a[~a["doubtful"]]
-    n["outcome_not_known"] = int(a["touch30"].isna().sum()); a = a[a["touch30"].notna()]
-    n["split_in_the_window"] = int((a["crosses_a_split"] == 1).sum()); a = a[a["crosses_a_split"] != 1].copy()
+    n["unrecorded_split_in_the_window"] = int((a["crosses_a_split"] == 1).sum()); a = a[a["crosses_a_split"] != 1]
+    n["a_session_without_bars"] = int((a["sessions_not_covered"] > 0).sum()); a = a[~(a["sessions_not_covered"] > 0)]
+    n["outcome_not_known"] = int(a["touch30"].isna().sum()); a = a[a["touch30"].notna()].copy()
     a["in20"] = a["k"].between(1, SPAN); a["cap"] = np.select([a["mcap"] < 5e6, a["mcap"] < 2e7], ["a", "b"], "c")
-    a["v"] = np.ceil(a.groupby("date")["vol20"].rank(pct=True) * 3).fillna(0).astype(int)
     at = pd.DatetimeIndex(a["date"]) + pd.Timedelta(minutes=565)
     a["new"] = ((a["touch30"] == 1) & a["fresh"].astype(bool) & ~(pd.DatetimeIndex(a["first_10"]) <= at)).astype(float)
     cell = ["date", "cap", "v"]; c = a[~a["in20"]].groupby(cell)[["touch30", "new", "touch100"]].mean().rename(columns={"touch30": "like30", "new": "like_new", "touch100": "like100"}).reset_index()
-    a = a.merge(c, on=cell, how="left"); g = a[a["in20"]]; n["group_rows_without_a_cell"] = int(g["like30"].isna().sum()); g = g[g["like30"].notna()]; m = g[g["shares"] < MAIN].copy()
+    a = a.merge(c, on=cell, how="left"); fine = ["date", "cap", "tenth"]; a = a.merge(a[~a["in20"]].groupby(fine)["touch30"].mean().rename("like30_tenths").reset_index(), on=fine, how="left"); g = a[a["in20"]]; n["group_rows_without_a_cell"] = int(g["like30"].isna().sum()); g = g[g["like30"].notna()]; m = g[g["shares"] < MAIN].copy()
     m["q"] = pd.DatetimeIndex(m["date"]).to_period("Q").astype(str)
     out = {"counts": n, "other_stocks_touch30": float(a.loc[~a["in20"], "touch30"].mean()), "main": rate(m, "like30"), "quarters": {q: rate(x, "like30") for q, x in m.groupby("q")}}
     by = m.groupby("stock")[["touch30", "like30"]].sum().to_numpy(); r = np.random.default_rng(20261228); ratios = []
@@ -67,22 +71,22 @@ def table(rows, splits, draws=2000):
         s = by[r.integers(0, len(by), len(by))].sum(0); ratios.append(s[0] / s[1] if s[1] > 0 else np.nan)
     out["interval_90"] = [float(x) for x in np.nanpercentile(ratios, [5, 95])] if len(ratios) else None
     M, Q = out["main"], out["quarters"]
-    rules = {"1": M.get("times", 0) >= 2.0, "2": sum(x.get("times", 0) >= 1.5 for x in Q.values()) >= 3, "3": M["rows"] >= 300 and M.get("stocks", 0) >= 60, "4": bool(ratios) and out["interval_90"][0] > 1.3}
+    rules = {"1": M.get("times", 0) >= 2.0, "2": sum(x["rows"] >= 30 and x.get("times", 0) >= 1.5 for x in Q.values()) >= 3, "3": M["rows"] >= 300 and M.get("stocks", 0) >= 60, "4": bool(ratios) and out["interval_90"][0] > 1.3}
     out["rules"], out["stays"] = {k: bool(v) for k, v in rules.items()}, bool(all(rules.values()))
     out["groups"] = {"%s | %s" % (i, j): rate(g[g["k"].between(x, y) & (g["shares"] >= lo) & (g["shares"] < hi)], "like30") for i, x, y in SESS for j, lo, hi in SHARES}
     out["by_session"] = {i: rate(m[m["k"].between(x, y)], "like30") for i, x, y in SESS}; out["by_shares"] = {j: rate(g[(g["shares"] >= lo) & (g["shares"] < hi)], "like30") for j, lo, hi in SHARES}
     f = lambda x, y: {"group": float(x[y[0]].mean()), "like": float(x[y[1]].mean())} if len(x) else {}
-    out["beside"] = {"not_begun": f(m, ("new", "like_new")), "plus_100": f(m, ("touch100", "like100")), "median_highest_gain": float(m["best_move"].median()) if len(m) else None, "median_highest_gain_others": float(a.loc[~a["in20"], "best_move"].median()),
-                     "why": {k: int(v) for k, v in m["why"].value_counts().items()}, "share_of_all_new_spike_rows": float(m["new"].sum() / a["new"].sum()) if a["new"].sum() else None, "share_of_all_rows": float(len(m) / len(a))}
+    out["beside"] = {"not_begun": f(m, ("new", "like_new")), "with_tenths_of_volatility": rate(m[m["like30_tenths"].notna()], "like30_tenths"), "plus_100": f(m, ("touch100", "like100")), "median_highest_gain": float(m["best_move"].median()) if len(m) else None, "median_highest_gain_others": float(a.loc[~a["in20"], "best_move"].median()),
+                     "sessions_1_to_7": int(m["k"].between(1, 7).sum()), "without_volatility": int((m["v"] == 0).sum()), "why": {k: int(v) for k, v in m["why"].value_counts().items()}, "share_of_all_new_spike_rows": float(m["new"].sum() / a["new"].sum()) if a["new"].sum() else None, "share_of_all_rows": float(len(m) / len(a))}
     return out
 
 
 def main(get, out):
-    rows = pd.read_parquet(get("a111_rounds_v2/round_2/parts/day_all_rows.parquet"), columns=["stock", "date", "night", "close", "mcap", "why", "fresh", "touch30", "touch100", "best_move", "crosses_a_split", "first_10"])
+    rows = pd.read_parquet(get("a111_rounds_v2/round_2/parts/day_all_rows.parquet"), columns=["stock", "date", "night", "close", "mcap", "why", "fresh", "touch30", "touch100", "best_move", "crosses_a_split", "sessions_not_covered", "first_10"])
     v = pd.read_parquet(get("a111_rounds_v2/round_2/parts/day_scores.parquet"), columns=["stock", "date", "vol20"])
     rows = rows.merge(v, on=["stock", "date"], how="left", validate="one_to_one")
     u = pd.read_parquet(get("v11r/stage1/universe_daily.parquet"), columns=["stock_id", "sid"], filters=[("date", ">=", pd.Timestamp("2024-01-01")), ("date", "<=", LAST)]).drop_duplicates().rename(columns={"stock_id": "stock"})
-    s = pd.read_parquet(get("v11r/stage1/splits.parquet"), columns=["sid", "eff", "split_ratio"]).rename(columns={"split_ratio": "ratio"})
+    s = pd.read_parquet(get("v11r/stage1/splits.parquet"), columns=["sid", "eff", "split_ratio"]); s["ratio"] = 1 / s["split_ratio"]
     s = s[(s["eff"] >= "2024-04-01") & (s["eff"] <= LAST)].merge(u, on="sid")
     if not set(s["stock"]) & set(rows["stock"]):
         sys.exit("the stocks of the two files do not meet")

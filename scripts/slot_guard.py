@@ -41,6 +41,10 @@ SLOTS = [
     ("runner:lab_restart_list.yml", "02:35", (1, 2, 3, 4, 5), 0),
     ("runner:lab_restart_list.yml", "05:50", (1, 2, 3, 4, 5), 0),
     ("runner:lab_restart_list.yml", "07:05", (0, 1, 2, 3, 4, 5), 0),
+    # (28 Dec 2026) the weekly live score, on Sunday before the Sunday message of 15:00; 13:05 and 14:05 try a failed run again. A week is written once
+    ("runner:lab_week_score.yml", "11:20", (6,), 0),
+    ("runner:lab_week_score.yml", "13:05", (6,), 0),
+    ("runner:lab_week_score.yml", "14:05", (6,), 0),
     ("runner:lab_dossier.yml", "14:40", (0, 1, 2, 3, 4), 40),
     ("runner:lab_weekly_inputs.yml", "13:17", (5,), 0),
     ("runner:lab_minute_history.yml", "03:23", (6,), 120),

@@ -38,6 +38,7 @@ jobs:
           python live-code/code/live/noon_card.py > "$RUNNER_TEMP/out" 2>/dev/null || rc=$?
           grep '^NOON ' "$RUNNER_TEMP/out" | tee -a "$GITHUB_STEP_SUMMARY" || echo "no line from the program"
           echo "rc=$rc" >> "$GITHUB_OUTPUT"
+          if grep -qE '^NOON today: names;.*first prices known [1-9]' "$RUNNER_TEMP/out"; then echo "priced=yes" >> "$GITHUB_OUTPUT"; fi
       - name: Save the rows (lab checkpoint1)
         id: save
         working-directory: records
@@ -54,7 +55,7 @@ jobs:
           done
           echo "::error::could not push the rows to checkpoint1; a later start the same day records them again"; exit 1
       - name: Start the lab's TEST message
-        if: steps.save.outputs.new == 'yes'
+        if: steps.save.outputs.new == 'yes' && steps.rows.outputs.priced == 'yes'
         continue-on-error: true
         env: { T: "${{ secrets.LAB_REPO_TOKEN }}" }
         run: |

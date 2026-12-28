@@ -1,7 +1,7 @@
 name: Re-start list, tonight's names (runner; prices only)
 # After the night file is saved: the stocks under $60M, and beside them $60M to $300M, that rose 30% within the last 10 sessions and have had a quiet session since, in the
-# order of the day's range (the lab's code/live/restart_list.py, branch live; rules: docs/restart_list/RULES.md there). A silent record: names only, no result, no list changes.
-# Rows: data/live/restart_list/ on checkpoint1, one commit an evening; the lab has no workflow that starts on a push, and the commit says [skip ci]. No private minutes.
+# order of the day's range (the lab's code/live/restart_list.py, branch live; rules: docs/restart_list/RULES.md there). Names only, no result. From 4 January the lab sends them as a TEST list.
+# Rows: data/live/restart_list/ on checkpoint1, one commit an evening; the lab has no workflow that starts on a push, and the commit says [skip ci]. The lab's one-minute job that sends the list is started from here.
 # 02:35 UTC is 21:35 New York in winter and 22:35 in summer: after the night list (done by 20:51 New York), before the intake (03:53 UTC), with which it shares the Alpaca key.
 # 05:50 and 07:05 try a failed evening again, the last one also on Monday for Friday's list; all are before 4:00 New York. The program writes an evening once and marks a late one.
 # This log is public: one line of counts. Research only, not trading advice.
@@ -40,6 +40,7 @@ jobs:
           { grep '^RESTART ' "$RUNNER_TEMP/out" || echo "no line from the program"; } | tee -a "$GITHUB_STEP_SUMMARY"
           echo "rc=$rc" >> "$GITHUB_OUTPUT"
       - name: Save the names (lab checkpoint1)
+        id: save
         working-directory: records
         run: |
           git config user.name "lab-restart-list"
@@ -48,11 +49,19 @@ jobs:
           if git diff --cached --quiet; then echo "no new rows"; exit 0; fi
           git commit -q -m "Re-start list: tonight's names (lab-runner; research only, not trading advice) [skip ci]"
           for i in 1 2 3 4; do
-            if git pull --rebase -q origin checkpoint1 && git push -q origin HEAD:checkpoint1; then exit 0; fi
+            if git pull --rebase -q origin checkpoint1 && git push -q origin HEAD:checkpoint1; then echo "new=yes" >> "$GITHUB_OUTPUT"; exit 0; fi
             git rebase --abort 2>/dev/null || true
             sleep $((10 * i))
           done
           echo "::error::could not push the names to checkpoint1; a later start the same night records them again"; exit 1
+      - name: Start the lab's TEST message
+        if: steps.rows.outputs.rc == '0' && steps.save.outputs.new == 'yes'
+        continue-on-error: true
+        env: { T: "${{ secrets.LAB_REPO_TOKEN }}" }
+        run: |
+          [ "$(date -u +%Y%m%d)" -ge 20270105 ] || { echo "before the first TEST evening"; exit 0; }
+          curl -sS -o /dev/null -w '%{http_code}\n' -m 30 --retry 3 -X POST -H "Authorization: Bearer $T" -H "Accept: application/vnd.github+json" \
+            https://api.github.com/repos/Kemo-Stock/microcap-signal-lab-data/actions/workflows/restart_test.yml/dispatches -d '{"ref":"main"}' | grep -qx 204 || { echo "::error::the lab's TEST job could not be started"; exit 1; }
       - name: Red when the evening was not recorded
         if: steps.rows.outputs.rc != '0'
         run: |

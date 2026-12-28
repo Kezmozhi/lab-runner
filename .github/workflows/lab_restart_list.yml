@@ -55,10 +55,13 @@ jobs:
           done
           echo "::error::could not push the names to checkpoint1; a later start the same night records them again"; exit 1
       - name: Start the lab's TEST message
-        if: steps.rows.outputs.rc == '0' && steps.save.outputs.new == 'yes'
+        if: steps.rows.outputs.rc == '0'
         continue-on-error: true
         env: { T: "${{ secrets.LAB_REPO_TOKEN }}" }
         run: |
+          [ "$(date -u +%Y%m%d)" -ge 20270105 ] || { echo "before the first TEST evening"; exit 0; }
+          evening=$(tail -n 1 records/data/live/restart_list/index.csv | cut -d, -f2)
+          if grep -q "^${evening}_R,.*,sent," records/data/live/sent_log.csv; then echo "sent before"; exit 0; fi
           curl -sS -o /dev/null -w '%{http_code}\n' -m 30 --retry 3 -X POST -H "Authorization: Bearer $T" -H "Accept: application/vnd.github+json" \
             https://api.github.com/repos/Kemo-Stock/microcap-signal-lab-data/actions/workflows/restart_test.yml/dispatches -d '{"ref":"main","inputs":{"what":"restart"}}' | grep -qx 204 || { echo "::error::the lab's TEST job could not be started"; exit 1; }
       - name: Red when the evening was not recorded

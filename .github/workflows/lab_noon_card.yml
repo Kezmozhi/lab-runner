@@ -38,7 +38,7 @@ jobs:
           python live-code/code/live/noon_card.py > "$RUNNER_TEMP/out" 2>/dev/null || rc=$?
           grep '^NOON ' "$RUNNER_TEMP/out" | tee -a "$GITHUB_STEP_SUMMARY" || echo "no line from the program"
           echo "rc=$rc" >> "$GITHUB_OUTPUT"
-          if grep -qE '^NOON today: names;.*first prices known [1-9]' "$RUNNER_TEMP/out"; then echo "priced=yes" >> "$GITHUB_OUTPUT"; fi
+          if grep -qE '^NOON today: (names;.*first prices known [1-9]|recorded before)' "$RUNNER_TEMP/out"; then echo "started=yes" >> "$GITHUB_OUTPUT"; fi
       - name: Save the rows (lab checkpoint1)
         id: save
         working-directory: records
@@ -55,10 +55,12 @@ jobs:
           done
           echo "::error::could not push the rows to checkpoint1; a later start the same day records them again"; exit 1
       - name: Start the lab's TEST message
-        if: steps.save.outputs.new == 'yes' && steps.rows.outputs.priced == 'yes'
+        if: steps.rows.outputs.started == 'yes'
         continue-on-error: true
         env: { T: "${{ secrets.LAB_REPO_TOKEN }}" }
         run: |
+          [ "$(date -u +%Y%m%d)" -ge 20270104 ] || { echo "before the first TEST day"; exit 0; }
+          if grep -q "^$(date -u +%F)_S,.*,sent," records/data/live/sent_log.csv; then echo "sent before"; exit 0; fi
           curl -sS -o /dev/null -w '%{http_code}\n' -m 30 --retry 3 -X POST -H "Authorization: Bearer $T" -H "Accept: application/vnd.github+json" \
             https://api.github.com/repos/Kemo-Stock/microcap-signal-lab-data/actions/workflows/restart_test.yml/dispatches -d '{"ref":"main","inputs":{"what":"started"}}' | grep -qx 204 || { echo "::error::the lab's TEST job could not be started"; exit 1; }
       # Off until the owner puts the card on the site: repository variable NOON_CARD_SITE = yes

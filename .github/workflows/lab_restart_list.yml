@@ -60,7 +60,7 @@ jobs:
         env: { T: "${{ secrets.LAB_REPO_TOKEN }}" }
         run: |
           curl -sS -o /dev/null -w '%{http_code}\n' -m 30 --retry 3 -X POST -H "Authorization: Bearer $T" -H "Accept: application/vnd.github+json" \
-            https://api.github.com/repos/Kemo-Stock/microcap-signal-lab-data/actions/workflows/restart_test.yml/dispatches -d '{"ref":"main"}' | grep -qx 204 || { echo "::error::the lab's TEST job could not be started"; exit 1; }
+            https://api.github.com/repos/Kemo-Stock/microcap-signal-lab-data/actions/workflows/restart_test.yml/dispatches -d '{"ref":"main","inputs":{"what":"restart"}}' | grep -qx 204 || { echo "::error::the lab's TEST job could not be started"; exit 1; }
       - name: Red when the evening was not recorded
         if: steps.rows.outputs.rc != '0'
         run: |

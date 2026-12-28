@@ -37,6 +37,10 @@ SLOTS = [
     ("runner:lab_noon_card.yml", "08:20", (0, 1, 2, 3, 4), 0),
     ("runner:lab_noon_card.yml", "09:20", (0, 1, 2, 3, 4), 0),
     ("runner:lab_noon_card.yml", "10:20", (0, 1, 2, 3, 4), 0),
+    # (28 Dec 2026) the re-start list after the night file; 05:50 and 07:05 try a failed evening again, all before 4:00 New York; Monday's start is for Friday's list. An evening is written once
+    ("runner:lab_restart_list.yml", "02:35", (1, 2, 3, 4, 5), 0),
+    ("runner:lab_restart_list.yml", "05:50", (1, 2, 3, 4, 5), 0),
+    ("runner:lab_restart_list.yml", "07:05", (0, 1, 2, 3, 4, 5), 0),
     ("runner:lab_dossier.yml", "14:40", (0, 1, 2, 3, 4), 40),
     ("runner:lab_weekly_inputs.yml", "13:17", (5,), 0),
     ("runner:lab_minute_history.yml", "03:23", (6,), 120),

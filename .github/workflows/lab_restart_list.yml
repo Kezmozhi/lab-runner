@@ -1,0 +1,59 @@
+name: Re-start list, tonight's names (runner; prices only)
+# After the night file is saved: the stocks under $60M, and beside them $60M to $300M, that rose 30% within the last 10 sessions and have had a quiet session since, in the
+# order of the day's range (the lab's code/live/restart_list.py, branch live; rules: docs/restart_list/RULES.md there). A silent record: names only, no result, no list changes.
+# Rows: data/live/restart_list/ on checkpoint1, one commit an evening; the lab has no workflow that starts on a push, and the commit says [skip ci]. No private minutes.
+# 02:35 UTC is 21:35 New York in winter and 22:35 in summer: after the night list (done by 20:51 New York), before the intake (03:53 UTC), with which it shares the Alpaca key.
+# 05:50 and 07:05 try a failed evening again, the last one also on Monday for Friday's list; all are before 4:00 New York. The program writes an evening once and marks a late one.
+# This log is public: one line of counts. Research only, not trading advice.
+on:
+  schedule:
+    - cron: "35 2 * * 2-6"
+    - cron: "50 5 * * 2-6"
+    - cron: "5 7 * * 1-6"
+  workflow_dispatch: {}
+permissions:
+  contents: read
+concurrency:
+  group: lab-restart-list
+  cancel-in-progress: false
+jobs:
+  names:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with: { repository: Kemo-Stock/microcap-signal-lab-data, ref: live, token: "${{ secrets.LAB_REPO_TOKEN }}", path: live-code, persist-credentials: false, sparse-checkout: "code\ndocs/restart_list" }
+      - uses: actions/checkout@v4
+        with: { repository: Kemo-Stock/microcap-signal-lab-data, ref: checkpoint1, token: "${{ secrets.LAB_REPO_TOKEN }}", path: records, sparse-checkout: "data/live/restart_list\ndata/live/night" }
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.13" }
+      - run: pip install --quiet -r live-code/code/live/requirements-ci.txt
+      - name: Names (one public line of counts)
+        id: rows
+        env:
+          ALPACA_KEY_ID: ${{ secrets.ALPACA_KEY_ID }}
+          ALPACA_SECRET: ${{ secrets.ALPACA_SECRET }}
+          RADAR_LIVE_DIR: ${{ github.workspace }}/records/data/live
+        run: |
+          rc=0
+          python live-code/code/live/restart_list.py > "$RUNNER_TEMP/out" 2>/dev/null || rc=$?
+          { grep '^RESTART ' "$RUNNER_TEMP/out" || echo "no line from the program"; } | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "rc=$rc" >> "$GITHUB_OUTPUT"
+      - name: Save the names (lab checkpoint1)
+        working-directory: records
+        run: |
+          git config user.name "lab-restart-list"
+          git config user.email "actions@users.noreply.github.com"
+          [ -d data/live/restart_list ] && git add --sparse data/live/restart_list
+          if git diff --cached --quiet; then echo "no new rows"; exit 0; fi
+          git commit -q -m "Re-start list: tonight's names (lab-runner; research only, not trading advice) [skip ci]"
+          for i in 1 2 3 4; do
+            if git pull --rebase -q origin checkpoint1 && git push -q origin HEAD:checkpoint1; then exit 0; fi
+            git rebase --abort 2>/dev/null || true
+            sleep $((10 * i))
+          done
+          echo "::error::could not push the names to checkpoint1; a later start the same night records them again"; exit 1
+      - name: Red when the evening was not recorded
+        if: steps.rows.outputs.rc != '0'
+        run: |
+          echo "::error::$(grep '^RESTART ' "$RUNNER_TEMP/out" || echo 'the program ended without a line')"; exit 1

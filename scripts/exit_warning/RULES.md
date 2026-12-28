@@ -2,7 +2,7 @@
 
 Research only, not trading advice. US stocks under $300M; the main group is under $60M. Buying only: this is about leaving, not shorting. Written 28 December 2026 before any number of this count exists. One read, one result file (`exit_warning_v1/result.json`, private); no change of a word afterwards.
 
-**Known before, not repeated.** As a BUY sign, heavy volume with a stuck price is answered: no. An open way to sell (live shelf, at-the-market programme, equity line) does not warn: falls of 35% within 5 sessions, evening movers 31.9% with against 31.5% without, Day list 21.0 against 20.3, all rows 7.8 against 7.8 (lab PR #978, commit 6b1b43b7, `dilution_flag_v1`). So an open programme is here neither the sign nor a share sale; only a sale actually filed counts.
+**Known before, not repeated.** As a BUY sign, heavy volume with a stuck price is answered: no. An open way to sell (live shelf, at-the-market programme, equity line) does not warn: falls of 35% within 5 sessions are as frequent with it as without (lab PR #978, commit 6b1b43b7, `dilution_flag_v1`). So an open programme is here neither the sign nor a share sale; only a sale actually filed counts.
 
 **Days.** Touches and signs from 2 October 2023 to 30 May 2025, and July to December 2025. June 2025 is read only as the tail of May's windows (the lab's data-window rule). Of July to December 2025 only totals leave the program, and a yes or no for each of its two quarters. Nothing of 2026 is loaded; a window that would reach it is left out and counted. A total of under 10 cases or 5 stocks shows its number of cases and nothing else.
 

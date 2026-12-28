@@ -1,5 +1,5 @@
 name: A111, a round again by a second program (Kaggle)
-# Amendment 111, section 12; round 2: erratum 7, section 4. Work: code/kaggle/bundle_a111_recompute.py and code/lab/a111_recompute of the lab commit given. Started by hand only.
+# Amendment 111, section 12; round 2: erratum 7, section 4; round 3: the dated clocks and erratum 8 too. Work: code/kaggle/bundle_a111_recompute.py and code/lab/a111_recompute of the lab commit given. Started by hand only.
 #   push    computes the values again and compares them; refused while the text is not frozen, without the result.json of the round, or when its comparison was made before; the comparisons of the first run stay in their folder
 #   status  the state and the one public line (a word and counts)
 # It writes only into a111_recompute_v2/. This log is public: never a stock, a day, a value, a log line or a key. Research only, not trading advice.
@@ -8,7 +8,7 @@ on:
     inputs:
       commit: { description: "lab commit that holds the second program (40 hex)", required: true }
       action: { description: "push or status", required: true, default: status }
-      round: { description: "the round: 1 or 2", required: true, type: choice, options: ["1", "2"], default: "2" }
+      round: { description: "the round: 1, 2 or 3", required: true, type: choice, options: ["1", "2", "3"], default: "3" }
 permissions:
   contents: read
 concurrency:
@@ -28,7 +28,7 @@ jobs:
         run: |
           printf '%s' "$SHA" | grep -qE '^[0-9a-f]{40}$' || { echo "::error::commit must be 40 hex"; exit 1; }
           case "$ACT" in push|status) ;; *) echo "::error::action must be push or status"; exit 1;; esac
-          case "$ROUND" in 1|2) ;; *) echo "::error::round must be 1 or 2"; exit 1;; esac
+          case "$ROUND" in 1|2|3) ;; *) echo "::error::round must be 1, 2 or 3"; exit 1;; esac
       - uses: actions/checkout@v4
         if: inputs.action == 'push'
         with:

@@ -15,14 +15,18 @@ Research only, not trading advice. US micro and nano caps, buying only. Written 
 
 **Like stocks.** Stocks without a reverse split in the 20 sessions before, on the same day, in the same band of market value (under $5M, $5M to $20M, $20M to $60M) and the same third of 20-day volatility of that day (thirds among all rows under $60M that have it; without it: a fourth class). Volatility: the stock's last stored value, at most 5 sessions old; thirds are made before any row is left out for its outcome. Each row of the group is held against the mean of its cell; a row whose cell is empty is left out and counted.
 
-**It stays only if all four hold:**
-1. the group's touch rate is at least 2.0 times that of its like stocks;
+**Equally few shares.** Stocks under 3 million shares without a reverse split in the 20 sessions before, same day, same band of market value. A row without such a stock is left out of this comparison only.
+
+**It stays only if all four hold** (intervals: 90%, stocks drawn anew 2,000 times, seed 20261228):
+1. against its like stocks the interval of the ratio lies above 1.3;
 2. at least 1.5 times in at least 3 of the 4 quarters, a quarter counting only with 30 rows or more;
 3. at least 300 stock-days of at least 60 stocks;
-4. the 90% interval of the ratio, stocks drawn anew 2,000 times (seed 20261228), lies above 1.3.
+4. against equally few shares without a split the interval lies above 1.0: only this shows that the split adds something to the few shares.
 
-**Beside, deciding nothing:** every group, above all 3 million shares and more: only the difference to it speaks for "few shares", because 2.0 times was known for any split; the ratio with tenths of volatility instead of thirds; the same for spikes that had not begun (no touch in the 5 sessions before the list day, and the first print 10% above the night's close comes after 9:25); +100%; the median highest gain; how many of the group's rows lie in sessions 1 to 7, which the lists of today leave out as "very recent split"; the share of all such new spikes that the group holds. The fall after the spike is not stored in these rows and is not judged.
+**Beside, deciding nothing:** every group, also 3 million shares and more; **few shares as a level, without any split**, in the same four classes against the like stocks (if under 3 million touches at least 1.5 times as often as its like stocks and 10 million or more does not, that is a question for its own registration); the ratio with tenths of volatility instead of thirds; the same for spikes that had not begun (no touch in the 5 sessions before the list day, and the first print 10% above the night's close comes after 9:25); +100%; the median highest gain; how many of the group's rows lie in sessions 1 to 7, which the lists of today leave out as "very recent split"; the share of all such new spikes that the group holds. The fall after the spike is not stored in these rows and is not judged.
 
 **What follows.** Stays: a mark "fresh split, few shares" and a look at the lists' filter for very recent splits, both only with the user's yes; the group may enter a later model by its own registration, never amendment 111 (its lock of 27 December forbids it). Falls: closed, written down.
 
 **Checked before the run** by a model that did not write it (28 December): fix, then run. It found the ratio of the split file read upside down (the count would have found no reverse split at all), the split day without like stocks, and half-covered windows that favoured touches. All five changes are in; no number existed.
+
+**Changed after an independent audit** (28 December, before the run, no number existed): the bar of 2.0 times was the value already known for any split, so passing it was a coin flip; it is replaced by the lower end of the interval, and the comparison with equally few shares without a split is new.

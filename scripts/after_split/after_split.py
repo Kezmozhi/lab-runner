@@ -40,6 +40,7 @@ def mark(rows, splits, cal):
         for n in bad.get(s, []):
             m = (t[i] >= n) & (t[i] < n + SPAN); doubt[i[m]] = True
     rows["k"], rows["shares"], rows["doubtful"] = k, rows["mcap"] / rows["close"] / ratio, doubt
+    rows["shares_now"] = rows["shares"]
     return rows
 
 
@@ -63,19 +64,24 @@ def table(rows, splits, draws=2000):
     at = pd.DatetimeIndex(a["date"]) + pd.Timedelta(minutes=565)
     a["new"] = ((a["touch30"] == 1) & a["fresh"].astype(bool) & ~(pd.DatetimeIndex(a["first_10"]) <= at)).astype(float)
     cell = ["date", "cap", "v"]; c = a[~a["in20"]].groupby(cell)[["touch30", "new", "touch100"]].mean().rename(columns={"touch30": "like30", "new": "like_new", "touch100": "like100"}).reset_index()
-    a = a.merge(c, on=cell, how="left"); fine = ["date", "cap", "tenth"]; a = a.merge(a[~a["in20"]].groupby(fine)["touch30"].mean().rename("like30_tenths").reset_index(), on=fine, how="left"); g = a[a["in20"]]; n["group_rows_without_a_cell"] = int(g["like30"].isna().sum()); g = g[g["like30"].notna()]; m = g[g["shares"] < MAIN].copy()
+    a = a.merge(c, on=cell, how="left"); fine = ["date", "cap", "tenth"]; a = a.merge(a[~a["in20"]].groupby(fine)["touch30"].mean().rename("like30_tenths").reset_index(), on=fine, how="left"); few = a[~a["in20"] & (a["shares_now"] < MAIN)]; a = a.merge(few.groupby(["date", "cap"])["touch30"].mean().rename("like_few").reset_index(), on=["date", "cap"], how="left"); g = a[a["in20"]]; n["group_rows_without_a_cell"] = int(g["like30"].isna().sum()); g = g[g["like30"].notna()]; m = g[g["shares"] < MAIN].copy()
     m["q"] = pd.DatetimeIndex(m["date"]).to_period("Q").astype(str)
     out = {"counts": n, "other_stocks_touch30": float(a.loc[~a["in20"], "touch30"].mean()), "main": rate(m, "like30"), "quarters": {q: rate(x, "like30") for q, x in m.groupby("q")}}
-    by = m.groupby("stock")[["touch30", "like30"]].sum().to_numpy(); r = np.random.default_rng(20261228); ratios = []
-    for _ in range(draws if len(by) else 0):
-        s = by[r.integers(0, len(by), len(by))].sum(0); ratios.append(s[0] / s[1] if s[1] > 0 else np.nan)
-    out["interval_90"] = [float(x) for x in np.nanpercentile(ratios, [5, 95])] if len(ratios) else None
+
+    def interval(x, like):
+        by = x.groupby("stock")[["touch30", like]].sum().to_numpy(); r = np.random.default_rng(20261228); z = []
+        for _ in range(draws if len(by) else 0):
+            q = by[r.integers(0, len(by), len(by))].sum(0); z.append(q[0] / q[1] if q[1] > 0 else np.nan)
+        return [float(v) for v in np.nanpercentile(z, [5, 95])] if len(z) and np.isfinite(z).any() else None
+    b = m[m["like_few"].notna()]; out["interval_90"], out["against_few_without_a_split"] = interval(m, "like30"), {**rate(b, "like_few"), "interval_90": interval(b, "like_few")}
     M, Q = out["main"], out["quarters"]
-    rules = {"1": M.get("times", 0) >= 2.0, "2": sum(x["rows"] >= 30 and x.get("times", 0) >= 1.5 for x in Q.values()) >= 3, "3": M["rows"] >= 300 and M.get("stocks", 0) >= 60, "4": bool(ratios) and out["interval_90"][0] > 1.3}
+    low = lambda x, line: bool(x) and x[0] > line
+    rules = {"1": low(out["interval_90"], 1.3), "2": sum(x["rows"] >= 30 and x.get("times", 0) >= 1.5 for x in Q.values()) >= 3, "3": M["rows"] >= 300 and M.get("stocks", 0) >= 60, "4": low(out["against_few_without_a_split"]["interval_90"], 1.0)}
     out["rules"], out["stays"] = {k: bool(v) for k, v in rules.items()}, bool(all(rules.values()))
     out["groups"] = {"%s | %s" % (i, j): rate(g[g["k"].between(x, y) & (g["shares"] >= lo) & (g["shares"] < hi)], "like30") for i, x, y in SESS for j, lo, hi in SHARES}
     out["by_session"] = {i: rate(m[m["k"].between(x, y)], "like30") for i, x, y in SESS}; out["by_shares"] = {j: rate(g[(g["shares"] >= lo) & (g["shares"] < hi)], "like30") for j, lo, hi in SHARES}
     f = lambda x, y: {"group": float(x[y[0]].mean()), "like": float(x[y[1]].mean())} if len(x) else {}
+    z = a[~a["in20"] & a["like30"].notna()]; out["few_shares_as_a_level_without_a_split"] = {j: rate(z[(z["shares_now"] >= lo) & (z["shares_now"] < hi)], "like30") for j, lo, hi in SHARES}
     out["beside"] = {"not_begun": f(m, ("new", "like_new")), "with_tenths_of_volatility": rate(m[m["like30_tenths"].notna()], "like30_tenths"), "plus_100": f(m, ("touch100", "like100")), "median_highest_gain": float(m["best_move"].median()) if len(m) else None, "median_highest_gain_others": float(a.loc[~a["in20"], "best_move"].median()),
                      "sessions_1_to_7": int(m["k"].between(1, 7).sum()), "without_volatility": int((m["v"] == 0).sum()), "why": {k: int(v) for k, v in m["why"].value_counts().items()}, "share_of_all_new_spike_rows": float(m["new"].sum() / a["new"].sum()) if a["new"].sum() else None, "share_of_all_rows": float(len(m) / len(a))}
     return out

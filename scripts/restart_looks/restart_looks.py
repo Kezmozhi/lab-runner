@@ -126,11 +126,13 @@ class World:
         if (a["touch30"] & ((a["touch"] == NEVER) | (a["known"] == NEVER))).any():
             raise DataError("a touch without its time")
         ok, covered = (~a["broken"] & (a["lost"] == 0)).to_numpy(), np.zeros((len(self.names), n + WINDOW + 1), bool)
+        past = np.zeros((len(self.names), n + WINDOW + 1), bool); past[a["s"][ok], a["w"][ok] + WINDOW - 1] = True      # known by the end of that session: the window that ends with it missed none
         for k in range(WINDOW):                                                              # a session is covered when any window that holds it misses no session
             covered[a["s"][ok], a["w"][ok] + k] = True
         quiet, q = np.zeros((len(self.names), n), bool), a[a["night"] & ~a["broken"] & (a["w"] < n)]      # a full session without a print 10% above the close before, looked for from that close on
         end = self.T[q["w"].to_numpy()] + NIGHT_END
         quiet[q["s"], q["w"]] = q["ten"].to_numpy() >= end
+        z = np.zeros((len(self.names), 1), int); self.Q_past = np.concatenate([z, (quiet & past[:, :n]).cumsum(1)], 1)
         quiet &= covered[:, :n]
         self.Q = np.concatenate([np.zeros((len(self.names), 1), int), quiet.cumsum(1)], 1)      # Q[s, c] = quiet sessions of the stock before session c
         k = a[a["touch30"]]
@@ -142,11 +144,11 @@ class World:
         x = self.known[np.maximum(i, 0)] if len(self.known) else np.zeros(len(s), np.int64)
         return np.where((i >= 0) & (x // KEY == s), x % KEY, -1)
 
-    def cooled(self, s, t, q):
+    def cooled(self, s, t, q, Q=None):
         """(sessions from the last complete touch up to t to session q, or 0 when no full quiet session lies between them; the time of that touch)"""
-        n, last, q = len(self.cal), self.last_touch(s, t), np.asarray(q)
+        n, last, q, Q = len(self.cal), self.last_touch(s, t), np.asarray(q), self.Q if Q is None else Q
         p = np.where(last >= 0, session_of(last, self.cal), n)
-        quiet = np.where(p + 1 < q, self.Q[s, np.minimum(q, n)] - self.Q[s, np.minimum(p + 1, n)], 0)
+        quiet = np.where(p + 1 < q, Q[s, np.minimum(q, n)] - Q[s, np.minimum(p + 1, n)], 0)
         return np.where((last >= 0) & (quiet > 0), q - p, 0), last
 
     def spikes(self, first, last):
@@ -157,9 +159,9 @@ class World:
         begun. So for a spike after a touch and a quiet session the start is the first print up to the touch that stands 10% above the close before ANY of its list days (never later than round 2's)"""
         a = self.a.sort_values(["s", "at"], kind="stable").reset_index(drop=True); S, A_, ten = (a[c].to_numpy() for c in ("s", "at", "ten"))
         d = a[a["touch30"] & ~a["already"] & (a["w"] <= last)]; i = d.index.to_numpy()
-        s, w, at, touch = (d[c].to_numpy() for c in ("s", "w", "at", "touch")); strict = touch.copy()
+        s, w, at, touch = (d[c].to_numpy() for c in ("s", "w", "at", "touch")); strict = touch.copy(); ten_seen = np.zeros(len(d), bool)
         for k in range(2 * WINDOW + 1):
-            j = np.minimum(i + k, len(a) - 1); strict = np.where((S[j] == s) & (A_[j] <= touch), np.minimum(strict, ten[j]), strict)
+            j = np.minimum(i + k, len(a) - 1); ten_seen |= (S[j] == s) & (A_[j] <= touch) & (ten[j] <= touch); strict = np.where((S[j] == s) & (A_[j] <= touch), np.minimum(strict, ten[j]), strict)
         plain = np.where(d["ten"] == NEVER, touch, d["ten"]); far, known = self.cooled(s, strict, session_of(strict, self.cal)); start = np.where(far > 0, strict, plain)
         new, again = np.zeros(len(d), bool), np.zeros(len(d), bool); one, seen, opened = -1, 0, 0
         for i in range(len(d)):
@@ -170,7 +172,7 @@ class World:
             if new[i]:
                 opened = touch[i]
             one, seen = s[i], w[i]
-        e = pd.DataFrame({"s": s, "w": w, "at": at, "touch": touch, "start": start, "round_2s_start": plain, "mcap": d["mcap"].to_numpy(), "far": far, "only_by_the_restart_rule": again})[new]
+        e = pd.DataFrame({"s": s, "w": w, "at": at, "touch": touch, "start": start, "round_2s_start": plain, "mcap": d["mcap"].to_numpy(), "far": far, "rose_10": ten_seen, "only_by_the_restart_rule": again})[new]
         return e[e["w"] >= first].reset_index(drop=True)
 
 
@@ -235,6 +237,20 @@ def quotas(total, k):
     return [total // k + (i < total % k) for i in range(k)]
 
 
+def answer(line, x):
+    """yes: the whole interval stands at or above the line; no: all of it below; else open"""
+    return "open" if x is None else "yes" if x[1] >= line else "no" if x[2] < line else "open"
+
+
+def drawn(top, below, weeks=None, draws=2000):
+    """top over below, sums per session, with its 90% interval: blocks of 5 sessions in a row drawn anew"""
+    top, below = np.asarray(top, float), np.asarray(below, float); n = len(top)
+    if not below.sum():
+        return None
+    k = np.arange(n) // 5; a, b = np.bincount(k, top), np.bincount(k, below); g = np.random.default_rng(SEED).integers(0, len(a), (draws, len(a))); x = a[g].sum(1) / np.maximum(b[g].sum(1), 1)
+    return [float(top.sum() / below.sum()), float(np.percentile(x, 5)), float(np.percentile(x, 95))]
+
+
 def numbers(got, m):
     n = int(m.sum())
     return {"spikes": n, "before_10": int(got[0][m].sum()), "before_30": int(got[1][m].sum()), "share_before_10": float(got[0][m].mean()) if n else None, "share_before_30": float(got[1][m].mean()) if n else None}
@@ -244,7 +260,7 @@ def candidates(W, scores):
     """ranked Night rows whose stock has cooled: its last complete touch lies at most 10 sessions back, with a full quiet session since. Known at 20:40 of the evening before session w"""
     d = scores[scores["range1"].notna()]
     d = pd.DataFrame({"s": W.names.get_indexer(d["stock"]), "w": W.cal.get_indexer(pd.DatetimeIndex(d["date"])) + 1, "at": minutes(d["date"]) + EVENING, "range1": d["range1"].to_numpy(float), "mcap": d["mcap"].to_numpy(float)})
-    far, _ = W.cooled(d["s"].to_numpy(), d["at"].to_numpy(), d["w"].to_numpy())
+    far, _ = W.cooled(d["s"].to_numpy(), d["at"].to_numpy(), d["w"].to_numpy(), W.Q_past)
     return d[(far >= 1) & (far <= NEAR)].reset_index(drop=True)
 
 
@@ -265,11 +281,15 @@ def question_1(W, L, ev, old, C, draws):
             r = of(first(rng.random(len(c)))); z.append((r["per_100_before_10"], r["per_100_before_30"]))
         z, ok = np.array(z, float), len(c) > 0
         spread = lambda x: [float(x.mean()), float(np.percentile(x, 5)), float(np.percentile(x, 95))] if ok else None
-        out["b"][size] = {"the_list": of(first(-c["range1"].to_numpy())), "at_random": {"per_100_before_10": spread(z[:, 0]), "per_100_before_30": spread(z[:, 1]), "draws": draws}, "all_candidates": of(np.ones(len(c), bool)), "the_list_with_round_2s_start": of(first(-c["range1"].to_numpy()), L.windows(e.assign(start=e["round_2s_start"]))), "candidates_a_day": float(len(c) / (L.last - L.first + 1)), "days_with_fewer_than_20": int((np.bincount(c["w"], minlength=L.shape[1])[L.first:L.last + 1] < PLACES).sum())}
+        n = L.last - L.first + 1; per = lambda w, m=None: np.bincount(np.asarray(w)[slice(None) if m is None else m] - L.first, minlength=n)[:n]; near = ((e["far"] >= 1) & (e["far"] <= NEAR)).to_numpy(); t = first(-c["range1"].to_numpy())
+        M = np.zeros(L.shape, bool); M[c["s"][t], c["w"][t]] = True; hit = L.caught(M, None, e, win)[0]
+        out["a"][size]["within_10_and_10%_above_a_close_before"] = drawn(per(e["w"], near & e["rose_10"].to_numpy()), per(e["w"])); per_place = drawn(per(e["w"], hit), per(c["w"], t))
+        out["b"][size] = {"interval_per_100_before_10": [100 * v for v in per_place] if per_place else None, "the_list": of(first(-c["range1"].to_numpy())), "at_random": {"per_100_before_10": spread(z[:, 0]), "per_100_before_30": spread(z[:, 1]), "draws": draws}, "all_candidates": of(np.ones(len(c), bool)), "the_list_with_round_2s_start": of(first(-c["range1"].to_numpy()), L.windows(e.assign(start=e["round_2s_start"]))), "candidates_a_day": float(len(c) / (L.last - L.first + 1)), "days_with_fewer_than_20": int((np.bincount(c["w"], minlength=L.shape[1])[L.first:L.last + 1] < PLACES).sum())}
     out["deepest_fall_within_5_sessions"] = "not stored in round 2's rows"
-    a, b = out["a"]["under $60M"]["within_10"], out["b"]["under $60M"]["the_list"]["per_100_before_10"]
-    z = out["b"]["under $60M"]["at_random"]["per_100_before_10"]
-    out["lines"] = {"a": bool(a is not None and a >= LINE_A), "b": bool(b is not None and b >= LINE_B and z is not None and b > z[2])}
+    b, z = out["b"]["under $60M"], out["b"]["under $60M"]["at_random"]["per_100_before_10"]; got = answer(LINE_B, b["interval_per_100_before_10"])
+    if got == "yes" and (z is None or not b["the_list"]["per_100_before_10"] > z[2]):
+        got = "open" if b["days_with_fewer_than_20"] > (L.last - L.first + 1) / 2 else "no"      # too few candidates: the list is all of them and no draw can differ
+    out["lines"] = {"a": answer(LINE_A, out["a"]["under $60M"]["within_10_and_10%_above_a_close_before"]), "b": got}
     return out
 
 
@@ -285,7 +305,7 @@ def question_2(W, L, ev, C, scores):
             q = quotas(N, 2 + len(days)); eq = [q[0], q[-1]]; E, D, used = L.share(evening, eq, morning, N); g = L.caught(E, D, e, win); R = np.zeros(L.shape, bool); H = np.zeros(L.shape, bool)
             for w in range(L.first, L.last + 1):
                 R[evening[1][w][:eq[1]], w] = True; H[evening[0][w][:eq[0]], w] = True
-            x = r[str(N)] = {"places": N * (L.last - L.first + 1), "places_filled": used, "equal": numbers(g, every), "equal_with_round_2s_start": numbers(L.caught(E, D, e, L.windows(e.assign(start=e["round_2s_start"]))), every), "of_the_restarts": numbers(g, again), "of_the_others": numbers(g, ~again), "each_list_by_its_first_names": {k: numbers(L.caught(a, b, e, win), every) for k, a, b in (("night", E & H, None), ("re-start", E & R, None), ("day", None, D))}}
+            x = r[str(N)] = {"places": N * (L.last - L.first + 1), "places_filled": used, "equal": numbers(g, every), "interval_before_10": drawn(*(np.bincount(e["w"].to_numpy()[m] - L.first, minlength=L.last - L.first + 1) for m in (g[0], every))), "equal_with_round_2s_start": numbers(L.caught(E, D, e, L.windows(e.assign(start=e["round_2s_start"]))), every), "of_the_restarts": numbers(g, again), "of_the_others": numbers(g, ~again), "each_list_by_its_first_names": {k: numbers(L.caught(a, b, e, win), every) for k, a, b in (("night", E & H, None), ("re-start", E & R, None), ("day", None, D))}}
             if len(days) > 1:
                 continue
             fit, alone = [], {}
@@ -299,8 +319,7 @@ def question_2(W, L, ev, C, scores):
             b = min(fit, key=lambda t: t[:4]); E, D, _ = L.share(evening, eq, morning, N)
             x["one_list_alone_with_all_places"] = alone
             x["shares_learned_on_the_first_half"] = {"night": b[2] / 10, "re-start": b[3] / 10, "day": (10 - b[2] - b[3]) / 10, "second_half": b[4], "equal_shares_second_half": numbers(L.caught(E, D, e, win), late), "learned_from_spikes": int(early.sum())}
-    m = out["main: V1, all sizes compete"]; at = lambda n: m[str(n)]["equal"]["share_before_10"]
-    out["lines"] = {"15%_at_60": bool(at(60) is not None and at(60) >= LINE_60), "30%_at_150": bool(at(150) is not None and at(150) >= LINE_150)}
+    out["lines"] = {v: {"15%_at_60": answer(LINE_60, out[k]["60"]["interval_before_10"]), "30%_at_150": answer(LINE_150, out[k]["150"]["interval_before_10"])} for v, k in (("V4 decides", "light: V4, all sizes compete"), ("V1 beside", "main: V1, all sizes compete"))}
     return out
 
 

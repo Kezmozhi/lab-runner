@@ -1,0 +1,26 @@
+# After a reverse split: do stocks with very few shares left spike more often in the next 20 sessions?
+
+Research only, not trading advice. US micro and nano caps, buying only. Written 28 December 2026 before any number of this count exists. One read, one result file; no change of a word afterwards.
+
+**Where the question comes from.** Posts named such stocks before their run several times, and the same pitch failed as well. The posts used for the idea are of September 2025 to December 2026; the count uses July 2024 to June 2025 only, so none of those cases is in it. Known before: a reverse split in the last 90 days stood before 15.1% of spikes and 7.4% of look-alikes (2.0 times), without the share count and without the day.
+
+**Rows.** Round 2 of amendment 111 stores every stock-day of the Day line (day_all_rows): list days 1 July 2024 to 30 June 2025, ranked or not. Used: market value of the night before under $60M, outcome known, no split inside the outcome's window. Outcome touch30: a print 30% above the last price before 9:25, within 5 sessions, 4:00 to 20:00, with $10,000 traded at or above the line.
+
+**The split.** splits.parquet, split_ratio = old shares for one new, reverse = above 1.2. Two records of one stock on neighbouring sessions are one split when their ratios agree within 0.1% (the earlier day counts); otherwise none of the two is used and the stock's rows of the 20 sessions from the first record on are left out and counted. Session 1 = the first session on or after the effective day. A row belongs to the last split at or before its day.
+
+**Shares left.** Market value of the night before over that night's close; divided by the ratio when the split takes effect after that night and by the list day. It is the newest report's count, so shares sold since are missing: a known fault, in the direction of too few.
+
+**Groups.** Sessions 1; 2 to 5; 6 to 10; 11 to 20. Shares under 1 million; 1 to 3; 3 to 10; 10 or more.
+**The group that decides: sessions 1 to 20, under 3 million shares.**
+
+**Like stocks.** Stocks without a reverse split in the 20 sessions before, on the same day, in the same band of market value (under $5M, $5M to $20M, $20M to $60M) and the same third of 20-day volatility of that day (thirds among all rows under $60M that have it; without it: a fourth class). Each row of the group is held against the mean of its cell; a row whose cell is empty is left out and counted.
+
+**It stays only if all four hold:**
+1. the group's touch rate is at least 2.0 times that of its like stocks;
+2. at least 1.5 times in at least 3 of the 4 quarters;
+3. at least 300 stock-days of at least 60 stocks;
+4. the 90% interval of the ratio, stocks drawn anew 2,000 times (seed 20261228), lies above 1.3.
+
+**Beside, deciding nothing:** every group; the same for spikes that had not begun (no touch in the 5 sessions before the list day, and the first print 10% above the night's close comes after 9:25); +100%; the median highest gain; how many of the group's rows the lists of today leave out as "very recent split"; the share of all such new spikes that the group holds. The fall after the spike is not stored in these rows and is not judged.
+
+**What follows.** Stays: a mark "fresh split, few shares" and a look at the lists' filter for very recent splits, both only with the user's yes; the group may enter a later model by its own registration, never amendment 111 (its lock of 27 December forbids it). Falls: closed, written down.

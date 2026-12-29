@@ -24,7 +24,7 @@ def make(root):
         nn = np.where(rv > 0, rng.integers(1, 500, n), 0)
         P.append(pd.DataFrame({"sid": sid, "date": d, "o": o, "h": np.maximum(h, np.maximum(o, c)), "l": np.minimum(l, np.minimum(o, c)), "c": c, "v": rv * fac, "n": nn, "vw": raw, "dv": rv * raw, "raw_c": raw, "fac": fac}))
         sh = rng.uniform(2e6, 4e7) / fac
-        U.append(pd.DataFrame({"stock_id": stock, "sid": sid, "date": d, "close": raw, "dv20": pd.Series(rv * raw).rolling(20, min_periods=10).mean().to_numpy(), "shares": sh, "mcap": sh * raw, "sec_type": "common", "is_dup": False,
+        U.append(pd.DataFrame({"stock_id": stock, "sid": sid, "date": d, "close": raw, "dv20": pd.Series(rv * raw).rolling(20, min_periods=10).mean().to_numpy(), "shares": sh, "mcap": sh * raw, "sec_type": "common", "is_dup": False, "cik": 1000 + k,
                                "spac_shell": False, "member": "in", "sic": 2834.0, "shares_src": "dei", "shares_age": 40}))
     P, U = pd.concat(P, ignore_index=True), pd.concat(U, ignore_index=True)
     S = pd.DataFrame(S, columns=["sid", "eff", "split_ratio"])
@@ -38,7 +38,7 @@ def make(root):
     # the 40 inputs of a few rows by run.py's own reading, so that the comparison has equal rows
     w("feature_gate_v1/spine.parquet", sp)
     names = ["sh_chg120", "days_since_rs", "si_now_sh", "si_now_change", "si_now_dtc", "si_sh", "dtc", "si_float", "si_change", "turn5_shares", "turn20_shares", "turn5_float", "float_turn_sessions", "g80_g9", "n30_250", "off_high",
-             "lpx", "turnover", "below1_30", "ssr_active", "ten_cent", "band_tier", "t_runner_c20", "t_runner_c250", "pos52", "h83_h11", "fa_mates", "si_now_dtc", "late365", "fo_late365", "distress365", "fo_distress365", "rs3y", "supply_open", "t5_supply_or_varprice", "ret60", "ret5", "vol20", "maxup60", "xg_failed_lows10", "stair10", "tax_gap"]
+             "lpx", "turnover", "below1_30", "ssr_active", "ten_cent", "band_tier", "t_runner_c20", "r82_r10", "r82_r12", "h83_h1", "h83_h11", "h83_h14", "f85_f4a", "f85_f4b", "f85_f3", "thin_air60", "pp_s8_90", "fo_reports20", "acc_age", "cash_quarters", "t2_price_under_5", "t_runner_c250", "pos52", "h83_h11", "fa_mates", "si_now_dtc", "late365", "fo_late365", "distress365", "fo_distress365", "rs3y", "supply_open", "t5_supply_or_varprice", "ret60", "ret5", "vol20", "maxup60", "xg_failed_lows10", "stair10", "tax_gap"]
     json.dump({"features": {k: {} for k in names}}, open(os.path.join(root, "feature_gate_v1/card_coverage.json"), "w"))
     c = pd.DataFrame({"row": np.arange(len(sp))})
     for f in names:
@@ -54,7 +54,9 @@ def make(root):
         wv[f] = rng.integers(0, 2, len(wv)).astype(float)
     w("feature_wave1_v1/wave1.parquet", wv)
     rec = pd.DataFrame({"stock_id": rng.choice(U["stock_id"].unique(), 500), "available_at": pd.to_datetime(rng.choice(cal, 500)) + pd.Timedelta(hours=17), "ts_quality": "exact", "event_time": pd.to_datetime(rng.choice(cal, 500)), "event_id": np.arange(500), "currentShortPositionQuantity": 1000.0, "previousShortPositionQuantity": 900.0, "stockSplitFlag": "N", "daysToCoverQuantity": 2.0, "averageDailyVolumeQuantity": 500.0,
-                        "settlementDate": pd.to_datetime(rng.choice(cal, 500)), "revisionFlag": "N", "changePercent": 1.0})
+                        "settlementDate": pd.to_datetime(rng.choice(cal, 500)), "revisionFlag": "N", "changePercent": 1.0, "form": "8-K", "accession": ["%018d" % i for i in range(500)], "items": "3.02"})
+    w("v11r/stage1/fin_facts.parquet", pd.DataFrame({"cik": [1001, 1002], "field": ["cash", "assets"], "end": pd.to_datetime(["2024-03-31", "2024-06-30"]), "usable_from": pd.to_datetime(["2024-05-15", "2024-08-15"])}))
+    w("v11r/stage1/fin_quarterly.parquet", pd.DataFrame({"cik": [1001, 1002], "end": pd.to_datetime(["2024-03-31", "2024-06-30"]), "usable_from": pd.to_datetime(["2024-05-15", "2024-08-15"]), "runway_q": [3.0, 20.0]}))
     for nme in ("filings", "releases", "short_interest", "halts", "form144", "insider", "threshold", "ftd", "short_volume"):
         w("v11r/stage1/records/%s.parquet" % nme, rec)
     w("v11r/stage2/events.parquet", rec)
@@ -66,9 +68,9 @@ if __name__ == "__main__":
     root, out = tempfile.mkdtemp(), tempfile.mkdtemp()
     make(root)
     env = dict(os.environ, DET_ROOT=root, DET_OUT=out, HF_TOKEN="")
-    r = subprocess.run([sys.executable, os.path.join(HERE, "run.py"), "src,fp,pairs,hyp,rebuild,digest,extra"], env=env, capture_output=True, text=True)
+    r = subprocess.run([sys.executable, os.path.join(HERE, "run.py"), "src,fp,pairs,hyp,rebuild,digest,extra,rebuildb"], env=env, capture_output=True, text=True)
     print(r.stdout, r.stderr[-3000:])
-    err = json.load(open(os.path.join(out, "errors_src_fp_pairs_hyp_rebuild_digest_extra.json")))
+    err = json.load(open(os.path.join(out, "errors_src_fp_pairs_hyp_rebuild_digest_extra_rebuildb.json")))
     print(json.dumps(err, indent=1)[:6000])
     need = {"src_prices.json", "fp_spine.json", "fp_card.json", "fp_wave.json", "pairs.json", "hyp.json", "rebuild.json"}
     assert need <= set(os.listdir(out)), sorted(need - set(os.listdir(out)))

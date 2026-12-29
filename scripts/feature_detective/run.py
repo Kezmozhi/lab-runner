@@ -903,7 +903,195 @@ def part_extra():
     RES["extra"] = X
 
 
-PARTS = {"src": part_src, "extra": part_extra, "fp": part_fp, "pairs": part_pairs, "hyp": part_hyp, "rebuild": part_rebuild, "digest": part_digest}
+def blocks_again(b, i):
+    """some columns of the merged blocks (amendments 82, 83, 85) and thin air at the traded bar i of a series of TRADED bars, by the register's words. A name with # is a second reading of the same words"""
+    h, l, c, w = (b[k] for k in ("h", "l", "c", "v"))
+    nan, out = float("nan"), {}
+    k = 0
+    while k < 10 and i - k >= 1 and c[i - k] < c[i - k - 1]:
+        k += 1
+    out["r82_r10"] = float(k)
+    k = 0
+    while k < 10 and i - k >= 1 and c[i - k] > c[i - k - 1]:
+        k += 1
+    out["r82_r11"] = float(k)
+    if i >= 19:
+        out["r82_r12"], out["r82_r13"] = c[i] / l[i - 19:i + 1].min() - 1, c[i] / h[i - 19:i + 1].max() - 1
+    if i >= 10:
+        out["f85_f5e"] = c[i] / c[i - 10] - 1
+    if i >= 30:
+        out["f85_f5a"] = c[i] / c[i - 30] - 1
+        out["f85_f5b"] = float(np.mean(c[i - 29:i + 1] < c[i - 30:i]))
+    d = c * w
+    if i >= 79:
+        out["f85_f3"] = np.median(d[i - 19:i + 1]) / np.median(d[i - 79:i - 19])
+    ret = np.full(len(c), nan)
+    ret[1:] = c[1:] / c[:-1] - 1
+    if i >= 60:
+        out["f85_f5c"] = np.std(ret[i - 19:i + 1], ddof=1) / np.std(ret[i - 59:i + 1], ddof=1)
+    up = np.full(len(c), nan)
+    up[1:] = h[1:] / c[:-1] - 1
+    j = [x for x in range(max(i - 249, 1), i + 1) if up[x] >= 0.5 - 1e-9]
+    if i >= 1:
+        out["f85_f4a"] = float(i - j[-1]) if j else 250.0
+        if j:
+            out["f85_f4b"] = 1 - c[i] / h[j[-1]]
+    for n, f in ((60, "thin_air60"), (250, "thin_air250")):
+        if i >= n - 1:
+            H, L_, W = h[i - n + 1:i + 1], l[i - n + 1:i + 1], w[i - n + 1:i + 1]
+            with np.errstate(all="ignore"):
+                part = np.where(H > L_, np.clip((H - c[i]) / (H - L_), 0, 1), (H > c[i]) * 1.0)
+            out[f] = float((part * W).sum() / W.sum())
+    if i >= 249:
+        x = c[i - 249:i + 1]
+        out["h83_h11"], out["h83_h12"] = c[i] / x.max() - 1, c[i] / x.min() - 1
+        out["h83_h14"], out["h83_h14#first"] = float(249 - (len(x) - 1 - np.argmax(x[::-1]))), float(249 - np.argmax(x))
+        out["h83_h15"], out["h83_h15#first"] = float(249 - (len(x) - 1 - np.argmin(x[::-1]))), float(249 - np.argmin(x))
+        out["h83_h7"], out["h83_h8"] = float(c[i] >= x.max()), float(c[i] <= x.min())
+    for n, hi, lo in ((20, "h83_h1", "h83_h4"), (60, "h83_h2", "h83_h5")):
+        if i >= n + 19:
+            a_ = b_ = a2 = b2 = 0
+            for t in range(i - 19, i + 1):
+                a_ += c[t] > c[t - n + 1:t].max(); b_ += c[t] < c[t - n + 1:t].min()
+                a2 += c[t] >= c[t - n + 1:t + 1].max(); b2 += c[t] <= c[t - n + 1:t + 1].min()
+            out[hi], out[lo], out[hi + "#ties"], out[lo + "#ties"] = float(a_), float(b_), float(a2), float(b2)
+    return out
+
+
+def part_rebuild2():
+    """a second sample: columns of the merged blocks, the filing index, the accounts and FINRA's lines, made again by the register's words"""
+    sp, sf = spine()
+    U = read("v11r/stage1/universe_daily.parquet", ["stock_id", "sid", "date", "close", "shares", "mcap", "cik", "sec_type", "is_dup", "spac_shell"], [("date", "<=", UNTIL), ("date", ">=", pd.Timestamp("2023-12-01"))])
+    U["date"], U["stock"] = day(U["date"]), U["stock_id"].astype(str)
+    pool = sp[(sp["mcap"] < 60e6) & (sp["date"] >= pd.Timestamp("2024-02-01")) & (sp["date"] <= LAST)]
+    sam = pool.sample(n=320, random_state=SEED + 1).reset_index(drop=True)
+    Uc = U[(U["sec_type"] == "common") & ~U["is_dup"].fillna(False).astype(bool) & ~U["spac_shell"].fillna(False).astype(bool)]
+    line = Uc.drop_duplicates(["stock", "date"], keep="last").set_index(["stock", "date"])
+    k = pd.MultiIndex.from_frame(sam[["stock", "date"]])
+    sam["sid_use"] = pd.Series(line["sid"].reindex(k).to_numpy()).where(lambda x: x.notna(), sam["sid"]).to_numpy()
+    sam["cik"], sam["shares"], sam["raw"] = pd.to_numeric(pd.Series(line["cik"].reindex(k).to_numpy()), errors="coerce").to_numpy(), line["shares"].reindex(k).to_numpy("float64"), line["close"].reindex(k).to_numpy("float64")
+    P = read("v11r/stage1/prices_daily.parquet", ["sid", "date", "o", "h", "l", "c", "v", "n", "dv", "raw_c", "fac"], [("sid", "in", sorted(set(sam["sid_use"].dropna())))])
+    P["date"] = day(P["date"])
+    P = P[P["date"] <= UNTIL]
+    stocks = set(sam["stock"])
+    made = {}
+    for r in sam.itertuples():
+        t = pd.Timestamp(r.date)
+        b = series_of(P, r.sid_use, t)
+        o = {}
+        if len(b["c"]) and pd.Timestamp(b["date"][-1]) == t:
+            tr = (b["n"] > 0) & (b["v"] > 0)
+            if tr[-1]:
+                o.update(blocks_again({k_: v_[tr] for k_, v_ in b.items()}, int(tr.sum()) - 1))
+        o["t2_price_under_5"], o["t1_mcap_under_50m"] = float(r.raw < 5) if np.isfinite(r.raw) else None, float(r.mcap < 50e6)
+        o["md_weekday"] = float(t.weekday())
+        made[r.Index] = o
+    cut = (pd.DatetimeIndex(sam["date"]) + pd.Timedelta(hours=20, minutes=40)).to_numpy("datetime64[ns]")
+    try:
+        F = read("v11r/stage1/records/filings.parquet", ["stock_id", "form", "available_at", "accession", "items"])
+        F = F[F["stock_id"].astype(str).isin(stocks)]
+        F["available_at"] = pd.to_datetime(F["available_at"], errors="coerce")
+        F = F.dropna(subset=["available_at"]).drop_duplicates(["stock_id", "accession"])
+        F["form"] = F["form"].astype(str).str.strip().str.upper()
+        by = {s_: g_ for s_, g_ in F.groupby(F["stock_id"].astype(str))}
+        for r in sam.itertuples():
+            g_ = by.get(r.stock)
+            if g_ is None:
+                continue
+            a = g_[g_["available_at"] <= cut[r.Index]]
+            if not len(a):
+                continue
+            n_ = lambda forms, days: float((a["form"].isin(forms) & (a["available_at"] > cut[r.Index] - np.timedelta64(days, "D"))).sum())
+            it = lambda items, days: float(((a["form"].isin(["8-K", "8-K/A"])) & a["items"].fillna("").astype(str).map(lambda s_: bool({x.strip() for x in s_.split(",")} & set(items))) & (a["available_at"] > cut[r.Index] - np.timedelta64(days, "D"))).sum())
+            made[r.Index].update({"pp_s8_90": float(n_(["S-8"], 90) > 0), "fo_prospectus90": n_(["424B4", "424B5"], 90), "fo_prospectus365": n_(["424B4", "424B5"], 365), "fo_resale90": n_(["424B3"], 90), "fo_shelf90": n_(["S-3", "F-3", "S-3ASR"], 90),
+                                  "fo_late365": n_(["NT 10-K", "NT 10-Q", "NT 20-F"], 365), "fo_reports20": n_(["8-K", "8-K/A", "6-K", "6-K/A"], 20), "fo_private90": it(("3.02",), 90), "fo_listing365": it(("3.01",), 365),
+                                  "fo_distress365": it(("1.03", "2.04"), 365), "late365": float(n_(["NT 10-K", "NT 10-Q", "NT 20-F"], 365) > 0), "pp_effect_90#by the stored time": float(n_(["EFFECT"], 90) > 0)})
+        del F
+    except Exception as e:
+        ERR["rebuild2_filings"] = repr(e)[:300]
+    try:
+        A = read("v11r/stage1/fin_facts.parquet", ["cik", "field", "end", "usable_from"])
+        A = A[A["field"].isin(["cash", "assets", "assets_cur", "liab", "liab_cur", "equity"])]
+        A["cik"], A["end"], A["usable_from"] = pd.to_numeric(A["cik"], errors="coerce"), pd.to_datetime(A["end"], errors="coerce"), pd.to_datetime(A["usable_from"], errors="coerce")
+        A = A[A["cik"].isin(set(sam["cik"].dropna())) & (A["end"] < A["usable_from"])]
+        for r in sam.itertuples():
+            a = A[(A["cik"] == r.cik) & (A["usable_from"] <= pd.Timestamp(r.date)) & (A["end"] >= pd.Timestamp("2000-01-01")) & (A["end"] < pd.Timestamp("2031-01-01"))]
+            if len(a):
+                age = float((pd.Timestamp(r.date) - a["end"].max()).days)
+                made[r.Index].update({"acc_age": age, "acc_stale": float(age >= 135), "acc_days_left": 135 - age})
+        del A
+    except Exception as e:
+        ERR["rebuild2_accounts"] = repr(e)[:300]
+    try:
+        Q = read("v11r/stage1/fin_quarterly.parquet", ["cik", "end", "usable_from", "runway_q"]).dropna(subset=["runway_q", "usable_from", "end"])
+        Q["cik"], Q["end"], Q["usable_from"] = pd.to_numeric(Q["cik"], errors="coerce"), pd.to_datetime(Q["end"], errors="coerce"), pd.to_datetime(Q["usable_from"], errors="coerce")
+        Q = Q[Q["cik"].isin(set(sam["cik"].dropna()))]
+        for r in sam.itertuples():
+            a = Q[(Q["cik"] == r.cik) & (Q["usable_from"] <= pd.Timestamp(r.date))]
+            if len(a):
+                top = a[a["end"] == a["end"].max()].sort_values("usable_from")
+                made[r.Index]["cash_quarters"] = float(np.clip(top["runway_q"].iloc[0], 0, 12))
+                made[r.Index]["cash_quarters#latest filing of it"] = float(np.clip(top["runway_q"].iloc[-1], 0, 12))
+        del Q
+    except Exception as e:
+        ERR["rebuild2_cash"] = repr(e)[:300]
+    try:
+        SI = read("v11r/stage1/records/short_interest.parquet", ["stock_id", "available_at", "currentShortPositionQuantity", "daysToCoverQuantity", "settlementDate"])
+        SI = SI[SI["stock_id"].astype(str).isin(stocks)]
+        SI["available_at"] = pd.to_datetime(SI["available_at"], errors="coerce")
+        SI["pos"], SI["dtc"] = pd.to_numeric(SI["currentShortPositionQuantity"], errors="coerce"), pd.to_numeric(SI["daysToCoverQuantity"], errors="coerce")
+        by = {s_: g_.sort_values(["available_at", "pos"]) for s_, g_ in SI.dropna(subset=["available_at", "pos"]).groupby(SI["stock_id"].astype(str))}
+        for r in sam.itertuples():
+            g_ = by.get(r.stock)
+            if g_ is None:
+                continue
+            a = g_[g_["available_at"] <= cut[r.Index]]
+            if len(a) and (cut[r.Index] - a["available_at"].iloc[-1].to_datetime64()) / np.timedelta64(1, "D") <= 45:
+                x = a.iloc[-1]
+                made[r.Index].update({"si_now_dtc": float(np.clip(x["dtc"], 0, 30)), "dtc": float(np.clip(x["dtc"], 0, 30))})
+                if r.shares > 0:
+                    made[r.Index].update({"si_now_sh": float(np.clip(x["pos"] / r.shares, 0, 1)), "si_sh": float(np.clip(x["pos"] / r.shares, 0, 1))})
+        del SI
+    except Exception as e:
+        ERR["rebuild2_short"] = repr(e)[:300]
+    c, cf = card()
+    ck = c.set_index(["stock", "date"])
+    w, wf = wave()
+    wk = w.set_index(["stock", "date"])
+    res = {}
+    for idx, o in made.items():
+        r = sam.loc[idx]
+        key = (r["stock"], r["date"])
+        for f, mine in o.items():
+            base = f.split("#")[0]
+            src_ = ck if base in cf else (wk if base in wf else None)
+            if src_ is None or key not in src_.index or mine is None:
+                continue
+            st = float(src_.loc[key, base])
+            e = res.setdefault(f, {"rows": 0, "both_known": 0, "equal": 0, "differ": 0, "stored_only": 0, "mine_only": 0, "both_missing": 0, "differ_near_a_split": 0, "differ_other_series": 0, "largest": 0.0, "examples": []})
+            e["rows"] += 1
+            a_, b__ = np.isfinite(st), np.isfinite(mine)
+            if a_ and b__:
+                e["both_known"] += 1
+                same = abs(st - mine) <= 2e-4 * max(1.0, abs(st))
+                e["equal" if same else "differ"] += 1
+                if not same:
+                    e["largest"] = max(e["largest"], abs(st - mine))
+                    if len(e["examples"]) < 6:
+                        e["examples"].append([st, float(mine), "random", True])
+            elif a_:
+                e["stored_only"] += 1
+            elif b__:
+                e["mine_only"] += 1
+            else:
+                e["both_missing"] += 1
+    RES["rebuild2"] = {"sample": {"rows": len(sam)}, "features": res}
+    r_ = lambda x: "" if x is None else ("%.5g" % x if isinstance(x, float) else str(x))
+    RES["digest_rebuild2"] = ["%s|rows %d|both %d|equal %d|differ %d|stored only %d|mine only %d|none %d|largest %s|%s" % (f, e["rows"], e["both_known"], e["equal"], e["differ"], e["stored_only"], e["mine_only"], e["both_missing"], r_(float(e["largest"])),
+                              ";".join("%s/%s" % (r_(float(x[0])), r_(float(x[1]))) for x in e["examples"][:5])) for f, e in res.items()]
+
+
+PARTS = {"src": part_src, "extra": part_extra, "rebuildb": part_rebuild2, "fp": part_fp, "pairs": part_pairs, "hyp": part_hyp, "rebuild": part_rebuild, "digest": part_digest}
 
 
 def store(tag):

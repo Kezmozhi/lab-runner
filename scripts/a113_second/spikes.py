@@ -9,6 +9,7 @@ EVE, MORN, SPAN, NEAR, CAP = np.timedelta64(20 * 60 + 40, "m"), np.timedelta64(9
 NAT = np.datetime64("NaT", "ns")
 EVENING_TOUCH_IS_NEXT = False                 # the text does not say to which session a touch after 16:05 belongs; both readings are counted
 
+FULL_DAY_QUIET, START_ON_ITS_DAY = True, True         # a full session ends at 20:00: a print of its own evening spoils it too (as well as the next one); a start at 17:00 lies on its own day
 ALREADY = "left out"                          # "left out" of touches altogether; "opens none": opens no spike and is a touch all the same; "counts": like any other row
 
 
@@ -29,7 +30,7 @@ class Stock:
             if l == 0:
                 whole[w:w + SPAN] = True; whole_past[w + SPAN - 1] = True
         for w, f, k, u in zip(self.w[night], self.F[night], lost[night], odd[night]):          # the night row of s - 1 looks from the close of s - 1 on
-            up = not np.isnat(f) and self.session(f) <= w
+            up = not np.isnat(f) and (self.day_no if FULL_DAY_QUIET else self.session)(f) <= w
             if not up and not u and np.isfinite(k):
                 self.quiet[w] = whole[w]; self.quiet_past[w] = whole_past[w]
         self.night_f = dict(zip(self.w[night].tolist(), self.F[night]))
@@ -73,7 +74,7 @@ class Stock:
     def spikes(self):
         out, before, open_T = [], None, None
         for r in np.flatnonzero(self.hit):
-            first, any_ = self.begin(r, self.T[r]); far, rest = self.rested(self.at[r], self.session(any_)); new = before is None or self.w[r] - before > SPAN - 1
+            first, any_ = self.begin(r, self.T[r]); far, rest = self.rested(self.at[r], (self.day_no if START_ON_ITS_DAY else self.session)(any_)); new = before is None or self.w[r] - before > SPAN - 1
             if new or (self.at[r] > open_T and rest):
                 out.append(dict(w=int(self.w[r]), at=self.at[r], touch=self.T[r], start=any_ if rest else first, start_round2=first, mcap=self.mcap[r], restart=bool(rest and far <= NEAR), by_rule_2=not new)); open_T = self.T[r]
             before = self.w[r]

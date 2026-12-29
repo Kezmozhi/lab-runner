@@ -754,7 +754,39 @@ def part_rebuild():
                                  "no_price_row": int(sum("A" not in o for o in made))}, "features": res}
 
 
-PARTS = {"src": part_src, "fp": part_fp, "pairs": part_pairs, "hyp": part_hyp, "rebuild": part_rebuild}
+def part_digest():
+    """the stored tables in short lines (private, as they are)"""
+    g = lambda k: json.loads(json.dumps(RES[k], default=str)) if k in RES else json.load(open(get("%s/%s.json" % (OUT, k))))
+    r = lambda x: "" if x is None else ("%.5g" % x if isinstance(x, float) else str(x))
+    L = ["table,feature,missing,zero,min,max,median,p01,p99,different,most_common,most_common_share,at_max,at_min,negative,whole,missing_month_low,missing_month_high,step,step_month,first_month_missing,last_month_missing"]
+    for t in ("spine", "card", "wave"):
+        try:
+            d = g("fp_" + t)
+        except Exception as e:
+            ERR["digest_" + t] = repr(e)[:200]
+            continue
+        for f, o in d.items():
+            mm = o.get("missing_month_range") or [None, None]
+            by = list(o.get("months_under_60M", {}).values())
+            L.append(",".join([t, f] + [r(o.get(k)) for k in ("missing", "zero", "min", "max", "median", "p01", "p99", "different", "most_common", "most_common_share", "at_max", "at_min", "negative", "whole_numbers")] +
+                              [r(mm[0]), r(mm[1]), r(o.get("largest_median_step_in_typical_steps")), r(o.get("month_of_largest_step")), r(by[0][1]) if by else "", r(by[-2][1]) if len(by) > 1 else ""]))
+    RES["digest_fp"] = L
+    try:
+        p = g("pairs")
+        RES["digest_pairs"] = {"columns": p["columns"], "rows": p["rows"], "constant_or_empty": p["constant_or_empty"],
+                               "twins": ["%s|%s|%s|%s|%s|%s|%s" % (x["a"], x["b"], r(x["pearson"]), r(x["spearman"]), x["both_known"], r(x["equal"]), r(x["missing_together"])) for x in p["twins"]]}
+    except Exception as e:
+        ERR["digest_pairs"] = repr(e)[:200]
+    try:
+        b = g("rebuild")
+        RES["digest_rebuild"] = {"sample": b["sample"], "features": ["%s|rows %d|both %d|equal %d|differ %d|stored only %d|mine only %d|none %d|near split %d|other series %d|largest %s|%s" % (
+            f, e["rows"], e["both_known"], e["equal"], e["differ"], e["stored_only"], e["mine_only"], e["both_missing"], e["differ_near_a_split"], e["differ_other_series"], r(float(e["largest"])),
+            ";".join("%s/%s/%s" % (r(float(x[0])), r(float(x[1])), "s" if x[2] != "random" else "r") for x in e["examples"][:4])) for f, e in b["features"].items()]}
+    except Exception as e:
+        ERR["digest_rebuild"] = repr(e)[:200]
+
+
+PARTS = {"src": part_src, "fp": part_fp, "pairs": part_pairs, "hyp": part_hyp, "rebuild": part_rebuild, "digest": part_digest}
 
 
 def store(tag):

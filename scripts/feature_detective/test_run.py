@@ -66,9 +66,9 @@ if __name__ == "__main__":
     root, out = tempfile.mkdtemp(), tempfile.mkdtemp()
     make(root)
     env = dict(os.environ, DET_ROOT=root, DET_OUT=out, HF_TOKEN="")
-    r = subprocess.run([sys.executable, os.path.join(HERE, "run.py"), "src,fp,pairs,hyp,rebuild"], env=env, capture_output=True, text=True)
+    r = subprocess.run([sys.executable, os.path.join(HERE, "run.py"), "src,fp,pairs,hyp,rebuild,digest"], env=env, capture_output=True, text=True)
     print(r.stdout, r.stderr[-3000:])
-    err = json.load(open(os.path.join(out, "errors_src_fp_pairs_hyp_rebuild.json")))
+    err = json.load(open(os.path.join(out, "errors_src_fp_pairs_hyp_rebuild_digest.json")))
     print(json.dumps(err, indent=1)[:6000])
     need = {"src_prices.json", "fp_spine.json", "fp_card.json", "fp_wave.json", "pairs.json", "hyp.json", "rebuild.json"}
     assert need <= set(os.listdir(out)), sorted(need - set(os.listdir(out)))

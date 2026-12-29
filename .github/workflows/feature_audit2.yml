@@ -5,7 +5,7 @@ on:
     inputs:
       step: { description: "the step", required: true }
 permissions: { contents: read }
-concurrency: { group: feature_audit2, cancel-in-progress: false }
+concurrency: { group: "feature_audit2-${{ inputs.step }}", cancel-in-progress: false }
 jobs:
   read:
     runs-on: ubuntu-latest

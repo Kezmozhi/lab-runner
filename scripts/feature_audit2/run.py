@@ -6,7 +6,7 @@ from box import Box
 
 def say(what, n):
     """only plain words, feature names and whole numbers reach the public log"""
-    if re.fullmatch(r"[a-z][A-Za-z0-9_ ]{0,60}", what) and all(isinstance(x, int) for x in (n if isinstance(n, (list, tuple)) else [n])):
+    if re.fullmatch(r"[a-z][A-Za-z0-9_ ]{0,90}", what) and all(isinstance(x, int) for x in (n if isinstance(n, (list, tuple)) else [n])):
         print("COUNT", what, n if not isinstance(n, (list, tuple)) else " ".join(map(str, n)), flush=True)
 
 

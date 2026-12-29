@@ -3,7 +3,7 @@ name: Amendment 113, the second program
 on:
   workflow_dispatch:
     inputs:
-      stage: { description: "the step", required: true, type: choice, options: [probe, count, inputs, refit, checks, compare, trace] }
+      stage: { description: "the step", required: true, type: choice, options: [probe, count, inputs, refit, checks, compare, trace, final] }
 permissions: { contents: read }
 concurrency: { group: a113_second, cancel-in-progress: false }
 jobs:

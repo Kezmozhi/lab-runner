@@ -21,10 +21,11 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
-        with: { repository: Kemo-Stock/microcap-signal-lab-data, ref: live, token: "${{ secrets.LAB_REPO_TOKEN }}", path: live-code, persist-credentials: false, sparse-checkout: "code\ndocs/restart_list\ndocs/week_score" }
+        with: { repository: Kemo-Stock/microcap-signal-lab-data, ref: live, token: "${{ secrets.LAB_REPO_TOKEN }}", path: live-code, persist-credentials: false, sparse-checkout: "code\ndocs/restart_list\ndocs/week_score\ndocs/noon_card" }
+      # (29 Dec 2026, rules version 2) shadow/nightlist: the Night list the site shows; noon_card and its rules: the first prices of the TEST list "Moved last evening".
       # (the sent log lies in data/live itself; git's folder rule brings the files of a parent folder along)
       - uses: actions/checkout@v4
-        with: { repository: Kemo-Stock/microcap-signal-lab-data, ref: checkpoint1, token: "${{ secrets.LAB_REPO_TOKEN }}", path: records, sparse-checkout: "data/live/week_score\ndata/live/night\ndata/live/messages\ndata/live/supervision\ndata/live/lists" }
+        with: { repository: Kemo-Stock/microcap-signal-lab-data, ref: checkpoint1, token: "${{ secrets.LAB_REPO_TOKEN }}", path: records, sparse-checkout: "data/live/week_score\ndata/live/night\ndata/live/messages\ndata/live/supervision\ndata/live/lists\ndata/live/shadow/nightlist\ndata/live/noon_card" }
       - uses: actions/setup-python@v5
         with: { python-version: "3.13" }
       - run: pip install --quiet -r live-code/code/live/requirements-ci.txt

@@ -1,0 +1,19 @@
+name: Amendment 113, the second program
+# scripts/a113_second. Reads stored rows, prices and bars to 30 June 2025 and writes only into its own private folder. This public log prints one word. Started by hand only. Research only, not trading advice.
+on:
+  workflow_dispatch:
+    inputs:
+      stage: { description: "probe, count, inputs, compare or refit", required: true, type: choice, options: [probe, count, inputs, compare, refit] }
+permissions: { contents: read }
+concurrency: { group: a113_second, cancel-in-progress: false }
+jobs:
+  read:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.13" }
+      - run: pip install --quiet huggingface_hub pyarrow pandas==2.3.3 numpy==2.1.3 scikit-learn==1.7.2 && for t in scripts/a113_second/test_*.py; do [ -e "$t" ] || continue; python3 "$t" > /dev/null 2>&1 || { echo TEST_FAILED; exit 1; }; done
+      - env: { HF_TOKEN: "${{ secrets.HF_TOKEN }}", HF_HUB_DISABLE_PROGRESS_BARS: "1", STAGE: "${{ inputs.stage }}" }
+        run: python3 scripts/a113_second/run.py "$STAGE" 2> /dev/null

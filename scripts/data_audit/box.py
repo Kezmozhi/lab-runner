@@ -38,9 +38,16 @@ class Box:
     def keep(self, name, obj):
         self.out[name] = obj
 
-    def store(self):
-        """one commit for the whole step; waits up to 75 minutes for the day window, never stores in the night window"""
+    def store(self, after=None):
+        """one commit for the whole step; waits up to 75 minutes for the day window, never stores in the night window; 'after' = UTC hour and minute before which nothing is stored (at most four commits an hour)"""
         from huggingface_hub import CommitOperationAdd
+        after = after or os.environ.get("STORE_AFTER", "")
+        if after:
+            for _ in range(150):
+                n = datetime.datetime.now(datetime.timezone.utc)
+                if n.strftime("%H:%M") >= after:
+                    break
+                time.sleep(60)
         for _ in range(75):
             if not quiet():
                 break

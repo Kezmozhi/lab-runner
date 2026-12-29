@@ -1,0 +1,49 @@
+name: Audit of the live lists (models and inputs)
+# scripts/audit_live. Inputs, scores and ranks only: no price after a list, no touch, hit or outcome is read. Reads training input rows of the
+# private archive (to 30 May 2025), the stored live inputs of the records branch and bars up to each list's own time; writes one file into
+# audit_live_v1/ of the archive. This public log prints one word. Started by hand only. Research only, not trading advice.
+on:
+  workflow_dispatch:
+    inputs:
+      part: { description: "the part", required: true, type: choice, options: [train, live] }
+permissions: { contents: read }
+concurrency: { group: "audit_live_${{ inputs.part }}", cancel-in-progress: false }
+jobs:
+  read:
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.13" }
+      - run: pip install --quiet huggingface_hub pyarrow pandas==2.3.3 numpy==2.1.3 requests && python3 scripts/audit_live/test_run.py > /dev/null 2>&1 || { echo TEST_FAILED; exit 1; }
+      - uses: actions/checkout@v4
+        with:
+          repository: Kemo-Stock/microcap-signal-lab-data
+          ref: checkpoint1
+          token: ${{ secrets.LAB_REPO_TOKEN }}
+          path: records
+          fetch-depth: 0
+          filter: "blob:none"
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /data/live/shadow/wrows/
+            /data/live/shadow/night/
+            /data/live/night/
+            /data/live/journal/a72_shadow/rows/
+            /data/live/slow_inputs.parquet
+            /data/live/a72_shadow_models.json
+            /data/live/spike_v1_models.json
+      - uses: actions/checkout@v4
+        with:
+          repository: Kemo-Stock/microcap-signal-lab-data
+          ref: live
+          token: ${{ secrets.LAB_REPO_TOKEN }}
+          path: livecode
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /code/live/spike_json.py
+      - run: sudo fallocate -l 10G /mnt/more && sudo chmod 600 /mnt/more && sudo mkswap /mnt/more > /dev/null && sudo swapon /mnt/more || true
+      - env: { RECORDS: "${{ github.workspace }}/records", LIVECODE: "${{ github.workspace }}/livecode", HF_TOKEN: "${{ secrets.HF_TOKEN }}", HF_HUB_DISABLE_PROGRESS_BARS: "1", ALPACA_KEY_ID: "${{ secrets.ALPACA_KEY_ID }}", ALPACA_SECRET: "${{ secrets.ALPACA_SECRET }}", PART: "${{ inputs.part }}" }
+        run: python3 scripts/audit_live/run.py "$PART" 2> /dev/null

@@ -1,0 +1,20 @@
+name: Data audit (29 December 2026)
+# scripts/data_audit. Reads input files of the private archive (prices, counts, filing lists) and writes counts into its own private folder data_audit_v1/. This public log prints words and counts only. Started by hand only. Research only, not trading advice.
+on:
+  workflow_dispatch:
+    inputs:
+      step: { description: "the step", required: true, type: string }
+permissions: { contents: read }
+concurrency: { group: "data_audit_${{ inputs.step }}", cancel-in-progress: false }
+jobs:
+  read:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.13" }
+      - run: pip install --quiet huggingface_hub pyarrow pandas==2.3.3 numpy==2.1.3 requests
+      - run: sudo fallocate -l 12G /mnt/more && sudo chmod 600 /mnt/more && sudo mkswap /mnt/more > /dev/null && sudo swapon /mnt/more || true
+      - env: { HF_TOKEN: "${{ secrets.HF_TOKEN }}", SEC_USER_AGENT: "${{ secrets.SEC_USER_AGENT }}", HF_HUB_DISABLE_PROGRESS_BARS: "1", STEP: "${{ inputs.step }}" }
+        run: python3 scripts/data_audit/run.py "$STEP" 2> /dev/null

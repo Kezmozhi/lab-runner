@@ -1,0 +1,21 @@
+name: Fast clock, inputs only
+# scripts/fast_clock/RULES.md: how many minutes after the full market does the free IEX feed show a spark? Development months only, no outcome is read out. Results go to the private archive; this public log prints one word. Started by hand only.
+on:
+  workflow_dispatch:
+    inputs:
+      step: { description: "sparks, then clock", required: true, type: choice, options: [sparks, clock] }
+permissions: { contents: read }
+concurrency: { group: fast_clock, cancel-in-progress: false }
+jobs:
+  read:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.13" }
+      - run: pip install --quiet huggingface_hub pyarrow pandas==2.3.3 numpy==2.1.3 && python3 scripts/fast_clock/test_fast_clock.py > /dev/null 2>&1 || { echo TEST_FAILED; exit 1; }
+      - run: sudo fallocate -l 12G /mnt/more && sudo chmod 600 /mnt/more && sudo mkswap /mnt/more > /dev/null && sudo swapon /mnt/more || true
+      - env: { HF_TOKEN: "${{ secrets.HF_TOKEN }}", HF_HUB_DISABLE_PROGRESS_BARS: "1", STEP: "${{ inputs.step }}", ALPACA_KEY_ID: "${{ secrets.ALPACA_KEY_ID }}", ALPACA_SECRET: "${{ secrets.ALPACA_SECRET }}" }
+        run: python3 scripts/fast_clock/fast_clock.py "$STEP" 2> /dev/null

@@ -34,7 +34,11 @@ W, e, n = go([(T(11, 17), 112), (T(12, 12), 135)]); x = S.named(L(12), e, cal); 
 # a second touch two sessions later without a quiet session between: one spike. With quiet sessions 13, 14: a re-start
 assert len(go([(T(12, 12), 135), (T(13, 12), 135)])[1]) == 1
 W, e, n = go([(T(12, 12), 135), (T(15, 12), 135)]); assert len(e) == 2 and e["restart"][1] and e["at"][1] > T(12, 12) and e["start"][1] == T(15, 12)
-assert len(go([(T(12, 12), 135), (T(14, 12), 135)])[1]) == 2 and len(go([(T(12, 12), 135), (T(13, 17), 111), (T(14, 9), 100), (T(14, 12), 135)])[1]) == 2          # the evening print of 13 spoils 14, not 13
+assert len(go([(T(12, 12), 135), (T(14, 12), 135)])[1]) == 2
+S.FULL_DAY_QUIET = S.START_ON_ITS_DAY = False
+assert len(go([(T(12, 12), 135), (T(13, 17), 111), (T(14, 9), 100), (T(14, 12), 135)])[1]) == 2          # the evening print of 13 spoils 14, not 13
+S.FULL_DAY_QUIET = S.START_ON_ITS_DAY = True
+assert len(go([(T(12, 12), 135), (T(13, 17), 111), (T(14, 9), 100), (T(14, 12), 135)])[1]) == 1                                                                     # to 20:00: 13 is spoilt as well
 assert len(go([(T(12, 12), 135), (T(12, 17), 111), (T(14, 12), 135)])[1]) == 1                                                                                 # the evening of 12 spoils session 13
 assert len(go([(T(12, 12), 135), (T(14, 12), 135)], lost=[13])[1]) == 1                                                                                       # not seen is not quiet
 # the evening of 11 at +35%: the list of that evening came after it. Its Night row stood at the line and is no touch; the rows before it make one spike that no list after them can name before +30%

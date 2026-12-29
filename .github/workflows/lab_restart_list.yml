@@ -1,6 +1,6 @@
 name: Re-start list, tonight's names (runner; prices only)
 # After the night file is saved: the stocks under $60M, and beside them $60M to $300M, that rose 30% within the last 10 sessions and have had a quiet session since, in the
-# order of the day's range (the lab's code/live/restart_list.py, branch live; rules: docs/restart_list/RULES.md there). Names only, no result. From 4 January the lab sends them as a TEST list.
+# order of the day's range (the lab's code/live/restart_list.py, branch live; rules: docs/restart_list/RULES.md there). Names only, no result. From the evening of 31 December the lab sends them as a TEST list.
 # Rows: data/live/restart_list/ on checkpoint1, one commit an evening; the lab has no workflow that starts on a push, and the commit says [skip ci]. The lab's one-minute job that sends the list is started from here.
 # 02:35 UTC is 21:35 New York in winter and 22:35 in summer: after the night list (done by 20:51 New York), before the intake (03:53 UTC), with which it shares the Alpaca key.
 # 05:50 and 07:05 try a failed evening again, the last one also on Monday for Friday's list; all are before 4:00 New York. The program writes an evening once and marks a late one.
@@ -59,7 +59,7 @@ jobs:
         continue-on-error: true
         env: { T: "${{ secrets.LAB_REPO_TOKEN }}" }
         run: |
-          [ "$(date -u +%Y%m%d)" -ge 20270105 ] || { echo "before the first TEST evening"; exit 0; }
+          [ "$(date -u +%Y%m%d)" -ge 20270101 ] || { echo "before the first TEST evening"; exit 0; }
           evening=$(tail -n 1 records/data/live/restart_list/index.csv | cut -d, -f2)
           if grep -q "^${evening}_R,.*,sent," records/data/live/sent_log.csv; then echo "sent before"; exit 0; fi
           curl -sS -o /dev/null -w '%{http_code}\n' -m 30 --retry 3 -X POST -H "Authorization: Bearer $T" -H "Accept: application/vnd.github+json" \

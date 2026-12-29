@@ -21,7 +21,7 @@ jobs:
         with: { repository: Kemo-Stock/microcap-signal-lab-data, ref: "${{ inputs.commit }}", token: "${{ secrets.LAB_REPO_TOKEN }}", path: lab, persist-credentials: false, sparse-checkout: "code\ndocs" }
       - uses: actions/checkout@v4
         if: inputs.stage == 'try-out'
-        with: { repository: Kemo-Stock/microcap-signal-lab-data, ref: checkpoint1, token: "${{ secrets.LAB_REPO_TOKEN }}", path: records, persist-credentials: false, sparse-checkout: "data/live/night\ndata/live/slow_store\ndata/live/restart_list/none", sparse-checkout-cone-mode: true }
+        with: { repository: Kemo-Stock/microcap-signal-lab-data, ref: checkpoint1, token: "${{ secrets.LAB_REPO_TOKEN }}", path: records, persist-credentials: false, sparse-checkout: "data/live/night\ndata/live/slow_store" }
       - uses: actions/setup-python@v5
         with: { python-version: "3.13" }
       - name: Packages (the backtest's for a fit, the live jobs' for the live path)

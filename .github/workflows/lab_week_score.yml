@@ -1,0 +1,59 @@
+name: Weekly live score of the lists as sent (runner; totals only)
+# On Sunday, before the Sunday message (15:00 UTC): how many of last week's new +30% spikes under $60M stood on the Day, the Night or the Telegram Week list before their first
+# +10%, and before +30% (the lab's code/live/week_score.py, branch live; rules: docs/week_score/RULES.md there; allowed by note 1 of 28 December 2026 to amendment 108).
+# One row a week: data/live/week_score/ on checkpoint1. The lab has no workflow that starts on a push, and the commit says [skip ci]. No private minutes.
+# 13:05 and 14:05 try a failed run again. The program writes a week once.
+# This log is public: words and numbers of rows only, never a number of the score. Research only, not trading advice.
+on:
+  schedule:
+    - cron: "20 11 * * 0"
+    - cron: "5 13 * * 0"
+    - cron: "5 14 * * 0"
+  workflow_dispatch: {}
+permissions:
+  contents: read
+concurrency:
+  group: lab-week-score
+  cancel-in-progress: false
+jobs:
+  score:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with: { repository: Kemo-Stock/microcap-signal-lab-data, ref: live, token: "${{ secrets.LAB_REPO_TOKEN }}", path: live-code, persist-credentials: false, sparse-checkout: "code\ndocs/restart_list\ndocs/week_score" }
+      # (the sent log lies in data/live itself; git's folder rule brings the files of a parent folder along)
+      - uses: actions/checkout@v4
+        with: { repository: Kemo-Stock/microcap-signal-lab-data, ref: checkpoint1, token: "${{ secrets.LAB_REPO_TOKEN }}", path: records, sparse-checkout: "data/live/week_score\ndata/live/night\ndata/live/messages\ndata/live/supervision\ndata/live/lists" }
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.13" }
+      - run: pip install --quiet -r live-code/code/live/requirements-ci.txt
+      - name: Count (one public line without a number of the score)
+        id: rows
+        env:
+          ALPACA_KEY_ID: ${{ secrets.ALPACA_KEY_ID }}
+          ALPACA_SECRET: ${{ secrets.ALPACA_SECRET }}
+          RADAR_LIVE_DIR: ${{ github.workspace }}/records/data/live
+        run: |
+          rc=0
+          python live-code/code/live/week_score.py > "$RUNNER_TEMP/out" 2>/dev/null || rc=$?
+          { grep '^WEEK ' "$RUNNER_TEMP/out" || echo "no line from the program"; } | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "rc=$rc" >> "$GITHUB_OUTPUT"
+      - name: Save the row (lab checkpoint1)
+        working-directory: records
+        run: |
+          git config user.name "lab-week-score"
+          git config user.email "actions@users.noreply.github.com"
+          [ -d data/live/week_score ] && git add --sparse data/live/week_score
+          if git diff --cached --quiet; then echo "no new rows"; exit 0; fi
+          git commit -q -m "Weekly live score: one row (lab-runner; research only, not trading advice) [skip ci]"
+          for i in 1 2 3 4; do
+            if git pull --rebase -q origin checkpoint1 && git push -q origin HEAD:checkpoint1; then exit 0; fi
+            git rebase --abort 2>/dev/null || true
+            sleep $((10 * i))
+          done
+          echo "::error::could not push the row to checkpoint1; a later start the same day counts it again"; exit 1
+      - name: Red when the week was not counted
+        if: steps.rows.outputs.rc != '0'
+        run: |
+          echo "::error::$(grep '^WEEK ' "$RUNNER_TEMP/out" || echo 'the program ended without a line')"; exit 1

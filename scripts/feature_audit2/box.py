@@ -17,13 +17,11 @@ class Box:
         return hf_hub_download(REPO, p, repo_type="dataset", token=self.t, local_dir=self.home)
 
     def put(self, name, obj):
-        """one commit; called once at the end of a run, never in the quiet hours of the archive (UTC 13:25 to 15:32 and 23:25 to 07:32)"""
-        import datetime as dt, time
-        while True:
-            t = dt.datetime.now(dt.timezone.utc); m = t.hour * 60 + t.minute
-            if not (805 <= m <= 932 or m >= 1405 or m <= 452):
-                break
-            time.sleep(60)
+        """one commit; called once at the end of a run, never in the quiet hours of the archive (UTC 13:25 to 15:32 and 23:25 to 07:32): then nothing is stored and the step is run again later"""
+        import datetime as dt
+        t = dt.datetime.now(dt.timezone.utc); m = t.hour * 60 + t.minute
+        if 805 <= m <= 932 or m >= 1405 or m <= 452:
+            print("COUNT held back in the quiet hours", 1); return
         self.api.upload_file(path_or_fileobj=json.dumps(obj, default=plain).encode(), path_in_repo=HOME + name, repo_id=REPO, repo_type="dataset", commit_message="feature_audit2 " + name)
 
 

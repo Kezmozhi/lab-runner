@@ -10,7 +10,7 @@ concurrency: { group: "feature_detective_${{ inputs.parts }}", cancel-in-progres
 jobs:
   read:
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 300
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5

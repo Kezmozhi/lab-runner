@@ -2,7 +2,7 @@
 Reads stored input tables and raw sources of the private archive up to 30 June 2025 and writes only into feature_audit_v1/ there.
 No touch, spike, return after the evening or hit rate is read or counted. The public log prints words and counts only.
 parts: src (sources by month), fp (fingerprints of every stored feature), pairs (twins), hyp (named doubts), rebuild (a sample made again by other code)."""
-import datetime as dt, json, os, sys, time, traceback
+import datetime as dt, json, os, re, sys, time, traceback
 import numpy as np, pandas as pd
 import pyarrow.parquet as pq
 
@@ -15,6 +15,8 @@ A45 = A40 + ["eve_move", "touch_ago", "cooled", "sparks10", "spark_ago"]
 B7 = ["news_class", "news_minutes", "news_asleep", "eve_trades_rel", "eve_bars_rel", "eve_usd_rel", "eve_days20"]
 SHUT = ("a111_rounds", "a111_recompute", "spikes3y", "restart_list", "reddit", "stocktwits")
 TOKEN = os.environ.get("HF_TOKEN", "")
+_BAD = re.compile(r"(label|touch30|hit|spike|target|outcome|^y$|^y_|fwd|future|next_|forward|maxh|^ret_|_ret$|pnl|first_|start|begun|class$|caught|named|result)", re.I)
+BAD_NAME = lambda c: bool(_BAD.search(c))
 RES, ERR = {}, {}
 
 
@@ -24,12 +26,14 @@ def get(p):
     q = os.path.join(ROOT, p)
     if os.path.exists(q):
         return q
+    if not TOKEN:
+        raise FileNotFoundError(p)
     from huggingface_hub import hf_hub_download
     for k in range(4):
         try:
             return hf_hub_download(REPO, p, repo_type="dataset", token=TOKEN, local_dir=ROOT)
-        except Exception:
-            if k == 3:
+        except Exception as e:
+            if k == 3 or "NotFound" in type(e).__name__:
                 raise
             time.sleep(20 * (k + 1))
 
@@ -1105,6 +1109,16 @@ def store(tag):
         if 810 <= m < 932:
             time.sleep(60)
             continue
+        try:                                                                    # at most 10 commits of this folder an hour: wait while 9 stand in the last hour
+            import urllib.request
+            with urllib.request.urlopen(urllib.request.Request("https://huggingface.co/api/datasets/%s/commits/main?limit=100" % REPO, headers={"Authorization": "Bearer " + TOKEN}), timeout=60) as r_:
+                new = json.load(r_)
+            mine = [c for c in new if c["title"].startswith("feature_audit_v1") and (now - dt.datetime.fromisoformat(c["date"].replace("Z", "+00:00"))).total_seconds() < 3660]
+            if len(mine) >= 9:
+                time.sleep(60)
+                continue
+        except Exception:
+            time.sleep(30)
         break
     d = os.environ.get("DET_OUT", "/tmp/out")
     os.makedirs(d, exist_ok=True)
@@ -1120,6 +1134,11 @@ def store(tag):
 
 if __name__ == "__main__":
     want = sys.argv[1].split(",") if len(sys.argv) > 1 else list(PARTS)
+    import run as _me                                                           # one module object for both files
+    import run2
+    _me.RES, _me.ERR = RES, ERR
+    run2.RES, run2.ERR = RES, ERR
+    PARTS.update(run2.PARTS)
     for p in want:
         try:
             PARTS[p]()

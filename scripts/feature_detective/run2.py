@@ -767,4 +767,234 @@ def part_touch():
     RES["touch"] = X
 
 
-PARTS = {"touch": part_touch, "rules": part_rules, "rebuildc": part_rebuildc, "bars": part_bars, "live": part_live, "exam": part_exam}
+def part_rest():
+    """what the second auditor left open, and the three points on which we differ"""
+    X = {}
+    sp, sf = R.spine()
+    cal = np.sort(sp["date"].unique())
+    pos = pd.Series(np.arange(len(cal)), index=cal)
+    w, wf = R.wave()
+    w = w.merge(sp[["stock", "date", "mcap", "close", "ret5", "ret1", "sess_since_run", "sid"]], on=["stock", "date"], how="left").sort_values(["stock", "date"]).reset_index(drop=True)
+    X["new_table_columns"] = len(wf)
+
+    def clocks():
+        o = {}
+        same = np.r_[False, (w["stock"].to_numpy()[1:] == w["stock"].to_numpy()[:-1])]
+        gap = np.r_[np.nan, (w["date"].to_numpy()[1:] - w["date"].to_numpy()[:-1]) / np.timedelta64(1, "D")]
+        for f in [x for x in ("deadline_days", "sec_deadline_days", "exp_report_days", "rs_vote_days", "ev_meeting_vote", "ev_fda_date", "rs_days_to", "rs_days_since", "supply_waiting_days", "pt_ipo_age") if x in w]:
+            v = w[f].to_numpy("float64")
+            d = v - np.r_[np.nan, v[:-1]]
+            m = same & np.isfinite(d)
+            sign = 1 if f in ("rs_days_since", "supply_waiting_days", "pt_ipo_age") else -1
+            o[f] = {"known": int(np.isfinite(v).sum()), "pairs_of_next_evenings": int(m.sum()), "moves_by_the_calendar_days": int((m & (d == sign * gap)).sum()), "stands_still": int((m & (d == 0)).sum()),
+                    "jumps": int((m & (d != sign * gap) & (d != 0)).sum()), "appears": int((same & np.isfinite(v) & ~np.isfinite(np.r_[np.nan, v[:-1]])).sum()), "ends": int((same & ~np.isfinite(v) & np.isfinite(np.r_[np.nan, v[:-1]])).sum()),
+                    "min": float(np.nanmin(v)) if np.isfinite(v).any() else None, "max": float(np.nanmax(v)) if np.isfinite(v).any() else None}
+        X["clocks_from_one_evening_to_the_next"] = o
+    guard("rest_clocks", clocks)
+
+    def deadline():
+        L = read("v11r/stage2/listing_fields.parquet")
+        X["listing_fields_columns"] = list(L.columns)
+        L["stock"], L["deadline"], L["public_time"] = L["stock_id"].astype(str), pd.to_datetime(L["deadline"], errors="coerce"), pd.to_datetime(L["public_time"], errors="coerce")
+        k = w[w["deadline_days"].notna()][["stock", "date", "deadline_days"]]
+        j = k.merge(L[["stock", "deadline", "public_time"]].dropna(subset=["deadline"]), on="stock", how="left")
+        j["hit"] = ((j["deadline"].dt.normalize() - j["date"]).dt.days == j["deadline_days"]) & (j["public_time"] <= j["date"] + pd.Timedelta(hours=20, minutes=40))
+        j["late"] = ((j["deadline"].dt.normalize() - j["date"]).dt.days == j["deadline_days"]) & (j["public_time"] > j["date"] + pd.Timedelta(hours=20, minutes=40))
+        g = j.groupby(["stock", "date"]).agg(hit=("hit", "any"), late=("late", "any"))
+        X["deadline_days"] = {"rows_with_a_value": int(len(k)), "a_stated_deadline_public_by_the_evening_gives_it": int(g["hit"].sum()), "only_a_notice_public_later_gives_it": int((~g["hit"] & g["late"]).sum()),
+                              "no_stated_deadline_gives_it": int((~g["hit"] & ~g["late"]).sum()), "notices": int(len(L)), "notices_with_a_stated_deadline": int(L["deadline"].notna().sum()),
+                              "rules": {str(a_): int(b_) for a_, b_ in L["rule"].astype(str).value_counts().head(8).items()} if "rule" in L else None}
+        nd = k.merge(L[["stock", "public_time"]].assign(d180=lambda x: x["public_time"].dt.normalize() + pd.Timedelta(days=180)), on="stock", how="left")
+        nd["hit"] = ((nd["d180"] - nd["date"]).dt.days == nd["deadline_days"])
+        X["deadline_days"]["notice_day_plus_180_gives_it"] = int(nd.groupby(["stock", "date"])["hit"].any().sum())
+    guard("rest_deadline", deadline)
+
+    def taxrank():
+        c, cf = R.card(["tax_gap", "tax_rank"])
+        c = c.merge(sp[["stock", "date", "mcap"]], on=["stock", "date"], how="left")
+        g = c["tax_gap"]
+        r, n_ = g.groupby(c["date"]).rank(method="average"), g.groupby(c["date"]).transform("count")
+        mine = ((r - 1) / (n_ - 1)).to_numpy("float64")
+        st = c["tax_rank"].to_numpy("float64")
+        k = np.isfinite(st) & np.isfinite(mine)
+        X["tax_rank"] = {"rows_both": int(k.sum()), "equal_to_1e-6": int((k & (np.abs(st - mine) < 1e-6)).sum()), "within_0_005": int((k & (np.abs(st - mine) < 0.005)).sum()), "largest": float(np.nanmax(np.abs(st - mine)[k])),
+                         "stored_only": int((np.isfinite(st) & ~np.isfinite(mine)).sum()), "mine_only": int((~np.isfinite(st) & np.isfinite(mine)).sum()), "low_rank_is_the_largest_loss": bool(np.corrcoef(st[k], c["tax_gap"].to_numpy("float64")[k])[0, 1] > 0)}
+    guard("rest_taxrank", taxrank)
+
+    def industry():
+        U = read("v11r/stage1/universe_daily.parquet", ["stock_id", "date", "sic"], [("date", ">=", FIRST), ("date", "<=", UNTIL)])
+        U["date"], U["stock"] = day(U["date"]), U["stock_id"].astype(str)
+        U = U.dropna(subset=["sic"]).drop_duplicates(["stock", "date"], keep="last")
+
+        def group(s_):
+            s_ = int(s_)
+            if 2833 <= s_ <= 2836 or s_ == 8731: return "Biotech"
+            if 3841 <= s_ <= 3851 or 8000 <= s_ <= 8099: return "Medical"
+            if 3570 <= s_ <= 3579 or 3600 <= s_ <= 3699 or 3820 <= s_ <= 3829 or 4800 <= s_ <= 4899 or 7370 <= s_ <= 7379: return "Technology"
+            if 1000 <= s_ <= 1499 or 2900 <= s_ <= 2999 or 4900 <= s_ <= 4999: return "Energy"
+            if 6000 <= s_ <= 6799 and s_ != 6770: return "Financials"
+            if 1500 <= s_ <= 1799 or 3400 <= s_ <= 3569 or 3580 <= s_ <= 3599 or 3700 <= s_ <= 3799 or 4000 <= s_ <= 4799: return "Industrials"
+            if 2000 <= s_ <= 2399 or 2500 <= s_ <= 2599 or 3900 <= s_ <= 3999 or 5000 <= s_ <= 5999 or 7000 <= s_ <= 7299 or 7800 <= s_ <= 7999: return "Consumer"
+            return "Other"
+        U["grp"] = U["sic"].map(group)
+        names = ["Biotech", "Medical", "Technology", "Energy", "Financials", "Industrials", "Consumer"]
+        G = w[["stock", "date"] + ["g_" + n_ for n_ in names]].merge(U[["stock", "date", "grp", "sic"]], on=["stock", "date"], how="left")
+        M = G[["g_" + n_ for n_ in names]].to_numpy("float64")
+        known = np.isfinite(M).all(1)
+        mark = np.where(known & (M.sum(1) == 1), np.array(names + ["x"])[np.nan_to_num(M).argmax(1)], np.where(known & (M.sum(1) == 0), "Other", "bad"))
+        both = known & G["grp"].notna().to_numpy()
+        ch = pd.DataFrame({"stock": G["stock"], "m": mark})[known].groupby("stock")["m"].nunique()
+        X["industry_marks"] = {"rows": int(len(G)), "marks_known": int(known.sum()), "more_than_one_mark": int((known & (M.sum(1) > 1)).sum()), "universe_code_known": int(G["grp"].notna().sum()), "both": int(both.sum()),
+                               "same_group_as_the_universe_code_by_the_labs_table": int((both & (mark == G["grp"].to_numpy())).sum()), "stocks": int(len(ch)), "stocks_whose_mark_changes_in_the_months": int((ch > 1).sum()),
+                               "share_by_mark": {str(a_): int(b_) for a_, b_ in pd.Series(mark[known]).value_counts().items()},
+                               "pairs_that_differ": {str(a_): int(b_) for a_, b_ in pd.Series(list(zip(mark[both], G["grp"].to_numpy()[both])))[mark[both] != G["grp"].to_numpy()[both]].astype(str).value_counts().head(10).items()}}
+    guard("rest_industry", industry)
+
+    def mood():
+        o = {}
+        ev = w.groupby("date").first()
+        u = sp[["date", "close", "ret5", "ret1", "mcap", "sess_since_run", "runner_c20"]]
+        def one(g):
+            q1, q5 = g["close"].quantile(0.2), g["close"].quantile(0.8)
+            return pd.Series({"junk": g.loc[g["close"] <= q1, "ret5"].median() - g.loc[g["close"] >= q5, "ret5"].median(), "ran_today_u60": float(((g["sess_since_run"] == 0) & (g["mcap"] < 60e6)).sum()), "n": float(len(g))})
+        m = u.groupby("date").apply(one)
+        m["log_runners_less_middle"] = np.log(np.maximum(m["ran_today_u60"], 1)) - np.log(np.maximum(m["ran_today_u60"], 1)).shift(1).rolling(60, min_periods=20).median()
+        prev_ran = sp.assign(t=sp["date"].map(pos))[["stock", "t", "sess_since_run"]]
+        prev_ran = prev_ran[prev_ran["sess_since_run"] == 0].assign(t=lambda x: x["t"] + 1)[["stock", "t"]]
+        ft = sp.assign(t=sp["date"].map(pos)).merge(prev_ran, on=["stock", "t"]).groupby("date")["ret1"].agg(["mean", "count"])
+        m["follow"] = ft["mean"].where(ft["count"] >= 3)
+        j = ev.join(m)
+        for a_, b_ in (("junk_appetite", "junk"), ("md_runners_today", "log_runners_less_middle"), ("md_follow_through", "follow")):
+            if a_ in j:
+                k = j[[a_, b_]].dropna()
+                o[a_] = {"evenings": int(len(k)), "correlation": round(float(k[a_].corr(k[b_])), 4), "equal_to_1e-4": int((np.abs(k[a_] - k[b_]) < 1e-4).sum()), "within_0_01": int((np.abs(k[a_] - k[b_]) < 0.01).sum()), "stored_only": int(j[a_].notna().sum() - len(k))}
+        for a_ in [x for x in ("w_breadth", "w_runners", "w_offerings", "mood") if x in j]:
+            o[a_] = {"evenings_known": int(j[a_].notna().sum()), "min": float(j[a_].min()), "max": float(j[a_].max()), "largest_step_between_evenings": float(j[a_].diff().abs().max()), "correlation_with_junk_appetite": round(float(j[a_].corr(j["junk"])), 3),
+                     "correlation_with_runners_today": round(float(j[a_].corr(np.log(np.maximum(j["ran_today_u60"], 1)))), 3)}
+        X["mood_parts"] = o
+    guard("rest_mood", mood)
+
+    def related():
+        U = read("v11r/stage1/universe_daily.parquet", ["stock_id", "date", "symbol"], [("date", ">=", FIRST), ("date", "<=", UNTIL)])
+        U["date"], U["stock"] = day(U["date"]), U["stock_id"].astype(str)
+        d = w[["stock", "date", "rel_name_alike", "rel_theme_ran", "rel_peer_ran", "sess_since_run", "news_theme"]].merge(U.drop_duplicates(["stock", "date"], keep="last")[["stock", "date", "symbol"]], on=["stock", "date"], how="left")
+        ran = d["sess_since_run"] == 0
+        o = {"rows": int(len(d)), "ran_today": int(ran.sum()), "name_alike_ones": int((d["rel_name_alike"] == 1).sum()), "name_alike_on_a_stock_that_ran": int(((d["rel_name_alike"] == 1) & ran).sum()),
+             "theme_positive": int((d["rel_theme_ran"] > 0).sum()), "theme_positive_on_a_stock_that_ran": int(((d["rel_theme_ran"] > 0) & ran).sum()), "theme_positive_without_a_theme_in_90_days": int(((d["rel_theme_ran"] > 0) & (d["news_theme"] == 0)).sum()),
+             "peer_ones_on_a_stock_that_ran": int(((d["rel_peer_ran"] == 1) & ran).sum()), "peer_ones": int((d["rel_peer_ran"] == 1).sum())}
+        near, hit, miss = 0, 0, 0
+        days_ = np.sort(d["date"].unique())
+        pick = days_[np.random.default_rng(SEED).choice(len(days_), 40, replace=False)]
+        for t_ in pick:
+            x = d[d["date"] == t_]
+            rs = set(x.loc[x["sess_since_run"] == 0, "symbol"].dropna())
+            if not rs:
+                continue
+            def one_letter(a_):
+                for b_ in rs:
+                    if a_ == b_:
+                        continue
+                    if len(a_) == len(b_) and sum(p != q for p, q in zip(a_, b_)) == 1:
+                        return True
+                    if abs(len(a_) - len(b_)) == 1:
+                        lo, hi = (a_, b_) if len(a_) < len(b_) else (b_, a_)
+                        if any(hi[:i] + hi[i + 1:] == lo for i in range(len(hi))):
+                            return True
+                return False
+            y = x[(x["sess_since_run"] != 0) & x["symbol"].notna()]
+            mine = y["symbol"].map(one_letter).to_numpy()
+            st = (y["rel_name_alike"] == 1).to_numpy()
+            near += int(mine.sum()); hit += int((mine & st).sum()); miss += int((st & ~mine).sum())
+        o["forty_evenings"] = {"ticker_one_letter_from_a_runner": near, "of_them_marked": hit, "marked_without_such_a_ticker": miss}
+        X["related"] = o
+    guard("rest_related", related)
+
+    def ring():
+        F = read("v11r/stage1/records/filings.parquet", ["stock_id", "form", "available_at", "accession"])
+        F["available_at"], F["form"], F["stock"] = pd.to_datetime(F["available_at"], errors="coerce"), F["form"].astype(str).str.strip().str.upper().str.replace("/A", ""), F["stock_id"].astype(str)
+        F = F[F["form"].isin(["S-1", "F-1", "S-3", "F-3", "S-3ASR", "F-3ASR", "S-1MEF"]) & F["available_at"].notna()]
+        F["agent"] = F["accession"].astype(str).str.replace("-", "").str[:10]
+        days_ = np.sort(w["date"].unique())
+        o = []
+        for t_ in days_[[len(days_) // 5, len(days_) // 2, len(days_) - 30]]:
+            x = w[(w["date"] == t_) & w["filer_agent_ring"].notna()][["stock", "filer_agent_ring"]]
+            f_ = F[F["available_at"] <= pd.Timestamp(t_) + pd.Timedelta(hours=20, minutes=40)].sort_values("available_at").drop_duplicates("stock", keep="last")
+            x = x.merge(f_[["stock", "agent"]], on="stock", how="left")
+            g = x.dropna(subset=["agent"]).groupby("agent")["filer_agent_ring"].agg(["min", "max", "count"])
+            g = g[g["count"] >= 2]
+            o.append({"rows_with_a_value": int(len(x)), "with_an_agent_by_my_reading": int(x["agent"].notna().sum()), "agents_with_two_or_more_rows": int(len(g)), "agents_whose_rows_lie_within_0_05": int(((g["max"] - g["min"]) <= 0.05).sum()),
+                      "agents_whose_rows_lie_over_0_2_apart": int(((g["max"] - g["min"]) > 0.2).sum()), "different_values_that_evening": int(x["filer_agent_ring"].nunique())})
+        X["filer_agent_ring"] = o
+    guard("rest_ring", ring)
+
+    def cashdates():
+        Q = read("v11r/stage1/fin_quarterly.parquet", ["cik", "end", "usable_from", "runway_q"]).dropna(subset=["runway_q", "usable_from", "end"])
+        A = read("v11r/stage1/fin_facts.parquet", ["cik", "field", "end", "usable_from"])
+        for d in (Q, A):
+            d["cik"], d["end"], d["usable_from"] = pd.to_numeric(d["cik"], errors="coerce"), pd.to_datetime(d["end"], errors="coerce"), pd.to_datetime(d["usable_from"], errors="coerce")
+        X["fin_facts_fields"] = {str(a_): int(b_) for a_, b_ in A["field"].astype(str).value_counts().head(25).items()}
+        c1 = A[A["field"] == "cash"].groupby(["cik", "end"])["usable_from"].min().rename("cash_first")
+        j = Q[(Q["end"] >= pd.Timestamp("2022-06-01")) & (Q["end"] <= pd.Timestamp("2025-03-31"))].groupby(["cik", "end"])["usable_from"].min().rename("row").reset_index().merge(c1.reset_index(), on=["cik", "end"], how="left")
+        j["late"] = (j["row"] - j["cash_first"]).dt.days
+        j["wait"] = (j["row"] - j["end"]).dt.days
+        j["m"] = j["end"].dt.month
+        X["cash_quarter_dates"] = {"quarters": int(len(j)), "with_a_cash_fact": int(j["cash_first"].notna().sum()), "row_usable_over_30_days_after_its_cash_was_filed": int((j["late"] > 30).sum()), "over_150_days_after": int((j["late"] > 150).sum()),
+                                   "by_month_of_quarter_end_share_over_30": {str(int(a_)): round(float(b_), 4) for a_, b_ in (j.assign(x=j["late"] > 30).groupby("m")["x"].mean()).items()},
+                                   "middle_wait_from_quarter_end_by_month": {str(int(a_)): float(b_) for a_, b_ in j.groupby("m")["wait"].median().items()}, "row_before_its_cash_fact": int((j["late"] < -1).sum())}
+    guard("rest_cash", cashdates)
+
+    def halts():
+        H = read("v11r/stage1/records/halts.parquet", ["stock_id", "event_time", "available_at", "reason_code", "halt_date", "halt_time"])
+        H["t"] = pd.to_datetime(H["event_time"], errors="coerce")
+        H = H[(H["t"] >= pd.Timestamp("2025-02-01")) & (H["t"] < pd.Timestamp("2025-04-01")) & H["stock_id"].notna()]
+        X["halt_reasons_two_months"] = {str(a_): int(b_) for a_, b_ in H["reason_code"].astype(str).value_counts().head(8).items()}
+        H = H[H["reason_code"].astype(str).str.upper().str.contains("LUDP")]
+        b = pd.concat([bars_month(m) for m in ("2025-02", "2025-03")], ignore_index=True)
+        b = b[b["v"] > 0].sort_values(["stock", "ts"])
+        grp = {k_: g_ for k_, g_ in b.groupby("stock")}
+        n, own_up, own_dn, bef_up, bef_dn, opp, big_own, big_bef, big_opp, no = 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+        for r in H.itertuples():
+            g_ = grp.get(str(r.stock_id))
+            if g_ is None:
+                no += 1; continue
+            ts = g_["ts"].to_numpy("datetime64[ns]")
+            i = int(np.searchsorted(ts, np.datetime64(r.t.floor("5min")), "left"))
+            if i >= len(ts) or ts[i] != np.datetime64(r.t.floor("5min")) or i < 2 or ts[i - 2] < np.datetime64(r.t.normalize()):
+                no += 1; continue
+            c, vw = g_["c"].to_numpy("float64"), g_["vw"].to_numpy("float64")
+            a_, b_ = c[i] / vw[i - 1] - 1, c[i - 1] / vw[i - 2] - 1
+            n += 1
+            own_up += a_ > 0; own_dn += a_ < 0; bef_up += b_ > 0; bef_dn += b_ < 0; opp += (a_ > 0) != (b_ > 0)
+            big_own += abs(a_) >= 0.05; big_bef += abs(b_) >= 0.05; big_opp += (abs(a_) >= 0.05) and ((a_ > 0) != (b_ > 0))
+        X["halt_side"] = {"volatility_halts_with_bars": n, "without_bars_around": no, "own_bar_up": int(own_up), "own_bar_down": int(own_dn), "bar_before_up": int(bef_up), "bar_before_down": int(bef_dn), "the_two_readings_opposite": int(opp),
+                          "own_bar_moves_5_per_cent": int(big_own), "bar_before_moves_5_per_cent": int(big_bef), "opposite_where_the_own_bar_moves_5_per_cent": int(big_opp)}
+    guard("rest_halts", halts)
+
+    def sparkgap():
+        m = "2025-03"
+        b = bars_month(m)
+        b = b[(b["v"] > 0) & (b["minute"] >= 240) & (b["minute"] < 1200)]
+        t = b["date"].map(pos).to_numpy("float64")
+        owner = np.where(b["minute"].to_numpy() >= 965, t + 1, t)
+        hi = pd.DataFrame({"stock": b["stock"].to_numpy(), "w": owner, "h": b["h"].to_numpy("float64"), "usd": (b["v"] * b["vw"]).to_numpy("float64"), "min": b["minute"].to_numpy()}).dropna(subset=["w"])
+        hi = hi[hi["w"] < len(cal)]
+        hi["w"] = hi["w"].astype(int)
+        closes = sp.set_index(["stock", "date"])["close"]
+        hi["prev"] = closes.reindex(pd.MultiIndex.from_arrays([hi["stock"], pd.DatetimeIndex(cal[np.maximum(hi["w"] - 1, 0)])])).to_numpy("float64")
+        hi["up"] = np.rint(hi["h"] * 1e4) * 100 >= np.rint(hi["prev"] * 1e4) * 110
+        g = hi.groupby(["stock", "w"]).agg(mine=("up", "any"), top=("h", "max"), prev=("prev", "first"), n=("h", "size"))
+        K = read("feature_gate_v1/sparks.parquet")
+        K["stock"], K["date"] = K["stock"].astype(str), day(K["date"])
+        K = K[K["date"].dt.to_period("M").astype(str) == m]
+        K["w"] = K["date"].map(pos).to_numpy()
+        k = K.merge(g.reset_index(), on=["stock", "w"], how="left")
+        k = k[pd.DatetimeIndex(k["date"]).day > 3]
+        so = k[~k["mine"].eq(True)]
+        ratio = (so["top"] / so["prev"]).to_numpy("float64")
+        X["sparks_only_the_lab_finds"] = {"sparks_of_the_month": int(len(k)), "not_found_by_me": int(len(so)), "no_bar_in_my_window": int(so["n"].isna().sum()), "no_close_the_evening_before_in_the_spine": int((so["n"].notna() & so["prev"].isna()).sum()),
+                                          "my_highest_print_over_the_close_before": {"under_1_00": int((ratio < 1).sum()), "1_00_to_1_05": int(((ratio >= 1) & (ratio < 1.05)).sum()), "1_05_to_1_0999": int(((ratio >= 1.05) & (ratio < 1.0999)).sum()), "from_1_0999": int((ratio >= 1.0999).sum())}}
+    guard("rest_sparkgap", sparkgap)
+    RES["rest"] = X
+
+
+PARTS = {"rest": part_rest, "touch": part_touch, "rules": part_rules, "rebuildc": part_rebuildc, "bars": part_bars, "live": part_live, "exam": part_exam}

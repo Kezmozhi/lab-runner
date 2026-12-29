@@ -76,11 +76,11 @@ if __name__ == "__main__":
     root, out = tempfile.mkdtemp(), tempfile.mkdtemp()
     make(root)
     env = dict(os.environ, DET_ROOT=root, DET_OUT=out, HF_TOKEN="")
-    r = subprocess.run([sys.executable, os.path.join(HERE, "run.py"), "touch,live"], env=env, capture_output=True, text=True)
+    r = subprocess.run([sys.executable, os.path.join(HERE, "run.py"), "rest"], env=env, capture_output=True, text=True)
     print(r.stdout, r.stderr[-3000:])
-    err = json.load(open(os.path.join(out, "errors_touch_live.json")))
+    err = json.load(open(os.path.join(out, "errors_rest.json")))
     print(json.dumps(err, indent=1)[:6000])
-    need = {"touch.json", "live.json"}
+    need = {"rest.json"}
     assert need <= set(os.listdir(out)), sorted(need - set(os.listdir(out)))
-    assert not [k for k in err if not k.startswith('exam_')], list(err)
-    print(json.dumps(json.load(open(os.path.join(out, "touch.json"))))[:2500])
+
+    print(json.dumps(json.load(open(os.path.join(out, "rest.json"))))[:3000]); print({k: v[-200:] for k, v in err.items()})

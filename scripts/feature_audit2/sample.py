@@ -18,7 +18,7 @@ def draw(box, s, say, seed=1229):
         e = e.assign(i0=np.searchsorted(cal, e["eff"].to_numpy())); m = s[["row", "stock", "i"]].merge(e[["stock", "i0"]].drop_duplicates(), on="stock"); d = m["i"] - m["i0"]; return set(m.loc[(d >= lo) & (d <= hi), "row"])
     rev, fwd = X[X["split_ratio"] < 1], X[X["split_ratio"] > 1]
     sec = read(box, S1 + "securities.parquet"); s = s.merge(sec[["stock_id", "first_date", "last_date"]].rename(columns={"stock_id": "stock"}), on="stock", how="left")
-    g = s.sort_values(["stock", "date"]); ch = g[(g["stock"] == g["stock"].shift()) & (g["sid"] != g["sid"].shift())][["stock", "date"]].rename(columns={"date": "eff"})
+    g = s.sort_values(["stock", "date"]); sy = read(box, S1 + "universe_daily.parquet", cols=["stock_id", "symbol", "date", "is_dup"], stock=s["stock"].unique(), when="date", start="2023-12-15"); sy = sy[~sy["is_dup"].astype(bool)].sort_values(["stock_id", "date"]); ch = sy[(sy["stock_id"] == sy["stock_id"].shift()) & (sy["symbol"] != sy["symbol"].shift())][["stock_id", "date"]].rename(columns={"date": "eff", "stock_id": "stock"})
     F = read(box, REC + "filings.parquet", cols=["stock_id", "form", "available_at"], when="available_at", start="2022-06-01", stock=s["stock"].unique()); newest = F.sort_values("available_at"); q = pd.merge_asof(s[["row", "stock", "date"]].sort_values("date"), newest[["stock_id", "available_at"]].rename(columns={"stock_id": "stock"}), left_on="date", right_on="available_at", by="stock")
     abroad = set(F.loc[F["form"].isin(["20-F", "6-K"]), "stock_id"])
     age = (s["date"] - s["first_date"]).dt.days; left = (s["last_date"] - s["date"]).dt.days

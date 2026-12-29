@@ -18,8 +18,9 @@ def main(box, mode=""):
     box.keep("tree.json", tree)
     print("COUNT folders", len(tree), "files", len(files))
     out, n = {}, 0
+    roots = ("v11r/stage1", "v11r/stage2", "v11/stage1", "v11/stage2", "stage1", "stage2", "press_stream", "new_model_live_v1", "older_s2", "gap_fill", "missing_tickers", "feature_gate_v1/card", "models", "v11c", "of52_older/", "full_real/susp", "full_real/free", "full_real/daily/", "full_real/intraday/", "a113_v1") if mode.startswith("core") else ROOTS
     for d in sorted(dirs):
-        if not d.startswith(ROOTS) or not allowed(d):
+        if not d.startswith(roots) or not allowed(d):
             continue
         pqs = sorted(x for x, _ in dirs[d] if x.endswith(".parquet"))
         pick = pqs if len(pqs) <= 40 and d.startswith(("v11r/stage1", "v11r/stage2", "v11/stage1", "full_real/nasdaq", "full_real/news", "full_real/sec", "contract_clocks", "feature_", "full_real/share_counts")) else sorted({pqs[0], pqs[-1]}) if pqs else []
@@ -34,6 +35,6 @@ def main(box, mode=""):
                 print("SCHEMA", p, f.metadata.num_rows, " ".join(k + ":" + v.replace(" ", "") for k, v in cols.items())[:1500])
             except Exception as e:
                 out[p] = "unreadable " + type(e).__name__; print("FAULT unreadable", p)
-    box.keep("probe.json", out)
-    if mode != "log":
+    box.keep("probe_core.json" if mode.startswith("core") else "probe.json", out)
+    if not mode.endswith("log"):
         box.store()

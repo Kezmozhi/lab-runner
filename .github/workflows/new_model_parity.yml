@@ -1,0 +1,46 @@
+name: New model, does the live path equal the backtest?
+# Amendment 113, arm A. The code is the private lab's branch new-model-live-1229 (code/live/new_model_parity.py and new_model_fit.py) at the commit given. Past evenings before 30 June 2025; inputs and scores only, no outcome is counted.
+#   base      the backtest's inputs and its four quarters' fits, held against the stored scores        archive   the live path on the archive's files        alpaca   the live path on the price server's data
+#   fit-try   the last fit's whole road on shuffled labels; nothing is stored                          try-out   tonight's evening with an old model: counts and times, nothing is written
+# Private results: new_model_live_v1/parity/ on the archive. This log is public: only the program's own lines of words and counts. Started by hand only. Research only, not trading advice.
+on:
+  workflow_dispatch:
+    inputs:
+      stage: { description: "the step", required: true, type: choice, options: [base, archive, alpaca, fit-try, try-out] }
+      commit: { description: "lab commit (40 hex)", required: true }
+permissions: { contents: read }
+concurrency: { group: new-model-parity, cancel-in-progress: false }
+jobs:
+  parity:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    env: { SHA: "${{ inputs.commit }}", STAGE: "${{ inputs.stage }}" }
+    steps:
+      - run: printf '%s' "$SHA" | grep -qE '^[0-9a-f]{40}$' || { echo "::error::commit must be 40 hex"; exit 1; }
+      - uses: actions/checkout@v4
+        with: { repository: Kemo-Stock/microcap-signal-lab-data, ref: "${{ inputs.commit }}", token: "${{ secrets.LAB_REPO_TOKEN }}", path: lab, persist-credentials: false, sparse-checkout: "code\ndocs" }
+      - uses: actions/checkout@v4
+        if: inputs.stage == 'try-out'
+        with: { repository: Kemo-Stock/microcap-signal-lab-data, ref: checkpoint1, token: "${{ secrets.LAB_REPO_TOKEN }}", path: records, persist-credentials: false, sparse-checkout: "data/live/night\ndata/live/slow_store" }
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.13" }
+      - name: Packages (the backtest's for a fit, the live jobs' for the live path)
+        run: |
+          case "$STAGE" in base|fit-try) pip install --quiet numpy==2.1.3 pandas==2.3.3 scikit-learn==1.9.1 pyarrow requests huggingface_hub;; *) pip install --quiet -r lab/code/live/requirements-ci.txt huggingface_hub;; esac
+      - run: sudo fallocate -l 12G /mnt/more && sudo chmod 600 /mnt/more && sudo mkswap /mnt/more > /dev/null && sudo swapon /mnt/more || true
+      - name: Run (its own lines only)
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          HF_HUB_DISABLE_PROGRESS_BARS: "1"
+          ALPACA_KEY_ID: ${{ secrets.ALPACA_KEY_ID }}
+          ALPACA_SECRET: ${{ secrets.ALPACA_SECRET }}
+          RADAR_LIVE_DIR: ${{ github.workspace }}/records/data/live
+          NEW_MODEL_FILE: /tmp/model.json
+        run: |
+          set -o pipefail
+          case "$STAGE" in
+            fit-try) c="new_model_fit.py --mode try";;
+            try-out) c="new_model.py --try-out"; python3 -c "import os, shutil; from huggingface_hub import hf_hub_download as g; shutil.copy(g('Kemo2026/microcap-research-archive', 'new_model_live_v1/parity/model_2025Q2.json', repo_type='dataset', token=os.environ['HF_TOKEN']), '/tmp/model.json')" 2>/dev/null;;
+            *) c="new_model_parity.py $STAGE";;
+          esac
+          python3 -W ignore lab/code/live/$c 2>/dev/null | grep --line-buffered '^NEWMODEL '

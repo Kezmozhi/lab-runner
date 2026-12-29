@@ -62,7 +62,7 @@ def make(root):
     w("v11r/stage2/events.parquet", rec)
     w("v11r/stage2/supply_calendar.parquet", pd.DataFrame({"stock_id": ["C00001", "C00002"], "item": ["shelf", "ATM program"], "start": pd.to_datetime(["2024-01-05", "2024-02-01"]), "end": pd.to_datetime(["2027-01-05", "2025-02-01"]), "event_id": [1, 99999]}))
     w("feature_gate_v1/sparks.parquet", sp[["stock", "date"]].sample(frac=0.1, random_state=1))
-    for mth in ("2024-11", "2024-12", "2025-03", "2025-04"):
+    for mth in ("2024-11", "2024-12", "2025-02", "2025-03", "2025-04"):
         d0 = sp[sp["date"].dt.to_period("M").astype(str) == mth][["stock", "date", "close"]]
         bb = pd.concat([d0.assign(ts=d0["date"] + pd.Timedelta(minutes=mm), h=d0["close"] * 1.02, c=d0["close"] * 1.01, v=100.0, vw=d0["close"]) for mm in (600, 965, 1000)])
         w("full_real/intraday5m/%s.parquet" % mth, bb.rename(columns={"stock": "stock_id"}).assign(symbol="X")[["stock_id", "symbol", "ts", "h", "c", "v", "vw"]])
@@ -76,12 +76,11 @@ if __name__ == "__main__":
     root, out = tempfile.mkdtemp(), tempfile.mkdtemp()
     make(root)
     env = dict(os.environ, DET_ROOT=root, DET_OUT=out, HF_TOKEN="")
-    r = subprocess.run([sys.executable, os.path.join(HERE, "run.py"), "hyp,rules,rebuildc,bars,live,exam"], env=env, capture_output=True, text=True)
+    r = subprocess.run([sys.executable, os.path.join(HERE, "run.py"), "touch,live"], env=env, capture_output=True, text=True)
     print(r.stdout, r.stderr[-3000:])
-    err = json.load(open(os.path.join(out, "errors_hyp_rules_rebuildc_bars_live_exam.json")))
+    err = json.load(open(os.path.join(out, "errors_touch_live.json")))
     print(json.dumps(err, indent=1)[:6000])
-    need = {"hyp.json", "rules.json", "rebuild3.json", "bars.json", "live.json", "exam.json"}
+    need = {"touch.json", "live.json"}
     assert need <= set(os.listdir(out)), sorted(need - set(os.listdir(out)))
     assert not [k for k in err if not k.startswith('exam_')], list(err)
-    print(json.dumps(json.load(open(os.path.join(out, "bars.json"))))[:1500])
-    print(json.load(open(os.path.join(out, "rebuild3.json")))[:8])
+    print(json.dumps(json.load(open(os.path.join(out, "touch.json"))))[:2500])

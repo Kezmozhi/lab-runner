@@ -42,9 +42,10 @@ SLOTS = [
     ("runner:lab_restart_list.yml", "05:50", (1, 2, 3, 4, 5), 0),
     ("runner:lab_restart_list.yml", "07:05", (0, 1, 2, 3, 4, 5), 0),
     # (29 Dec 2026) PREPARED, NOT ACTIVE: the new model's evening list (amendment 113). The lines are opened together with the schedule of lab_new_model.yml, after the dated note. An evening is written once
-    # ("runner:lab_new_model.yml", "03:00", (1, 2, 3, 4, 5), 0),
+    # ("runner:lab_new_model.yml", "03:20", (1, 2, 3, 4, 5), 0),
     # ("runner:lab_new_model.yml", "05:55", (1, 2, 3, 4, 5), 0),
     # ("runner:lab_new_model.yml", "07:10", (0, 1, 2, 3, 4, 5), 0),
+    # ("runner:lab_new_model.yml", "11:05", (1, 2, 3, 4, 5), 0),
     # (28 Dec 2026) the weekly live score, on Sunday before the Sunday message of 15:00; 13:05 and 14:05 try a failed run again. A week is written once
     ("runner:lab_week_score.yml", "11:20", (6,), 0),
     ("runner:lab_week_score.yml", "13:05", (6,), 0),

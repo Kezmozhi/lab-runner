@@ -1,16 +1,19 @@
 name: New model, tonight's names (runner; prices only)
 # Amendment 113, arm A, evening line. After the night file is saved: every member stock is scored and the names, ranks and scores of the evening are written once (the lab's code/live/new_model.py, branch live;
-# design: docs/new_model_live/DESIGN.md there). Names only, no result. It sends nothing: a sender for the TEST list is another job.
+# design: docs/new_model_live/DESIGN.md there). Names only, no result. When the switch new_model_test_from there holds a date, it then starts the lab's one-minute job that sends the TEST message.
 # Rows: data/live/new_model/ on checkpoint1, one commit an evening, [skip ci]. The model file comes from the private archive; the program refuses any other than the one of the dated note.
-# NO SCHEDULE YET, started by hand only. Planned after the dated note (UTC): 03:00, after the re-start list (02:35) and before the intake (03:53), with which it shares the Alpaca key; 05:55 and 07:10 try a
-# failed evening again, all before 3:55 New York. The prepared lines stand, not active, here and in scripts/slot_guard.py.
+# NO SCHEDULE YET, started by hand only. Planned after the dated note (UTC): 03:20, after the re-start list (02:35); the message leaves about 03:50 and never from 04:30 on. 05:55 and 07:10 write down a failed
+# evening, all before 3:55 New York, and send nothing. 11:05 makes the last evening again from settled data (one row of counts). The prepared lines stand, not active, here and in scripts/slot_guard.py.
 #   schedule:
-#     - cron: "0 3 * * 2-6"
+#     - cron: "20 3 * * 2-6"
 #     - cron: "55 5 * * 2-6"
 #     - cron: "10 7 * * 1-6"
+#     - cron: "5 11 * * 2-6"
 # This log is public: one line of counts. Research only, not trading advice.
 on:
-  workflow_dispatch: {}
+  workflow_dispatch:
+    inputs:
+      what: { description: "evening: tonight's names; again: the last evening from settled data. By hour when empty", required: false, default: "" }
 permissions:
   contents: read
 concurrency:
@@ -20,6 +23,7 @@ jobs:
   names:
     runs-on: ubuntu-latest
     timeout-minutes: 90
+    env: { WHAT: "${{ inputs.what }}" }
     steps:
       - uses: actions/checkout@v4
         with: { repository: Kemo-Stock/microcap-signal-lab-data, ref: live, token: "${{ secrets.LAB_REPO_TOKEN }}", path: live-code, persist-credentials: false, sparse-checkout: "code\ndocs/restart_list" }
@@ -39,8 +43,9 @@ jobs:
           RADAR_LIVE_DIR: ${{ github.workspace }}/records/data/live
           NEW_MODEL_FILE: ${{ runner.temp }}/model.json
         run: |
-          rc=0
-          python -W ignore live-code/code/live/new_model.py > "$RUNNER_TEMP/out" 2>/dev/null || rc=$?
+          rc=0; [ -n "$WHAT" ] || { h=$(date -u +%-H); [ "$h" -ge 10 ] && [ "$h" -lt 20 ] && WHAT=again || WHAT=evening; }
+          echo "what=$WHAT" >> "$GITHUB_OUTPUT"
+          python -W ignore live-code/code/live/new_model.py $([ "$WHAT" = again ] && echo --again) > "$RUNNER_TEMP/out" 2>/dev/null || rc=$?
           { grep '^NEWMODEL ' "$RUNNER_TEMP/out" || echo "no line from the program"; } | tee -a "$GITHUB_STEP_SUMMARY"
           echo "rc=$rc" >> "$GITHUB_OUTPUT"
       - name: Save the names (lab checkpoint1)
@@ -57,6 +62,19 @@ jobs:
             sleep $((10 * i))
           done
           echo "::error::could not push the names to checkpoint1; a later start the same night records them again"; exit 1
+      - name: Start the lab's TEST message
+        if: steps.rows.outputs.rc == '0' && steps.rows.outputs.what == 'evening'
+        continue-on-error: true
+        env: { T: "${{ secrets.LAB_REPO_TOKEN }}" }
+        run: |
+          from=$(python -c "import json; print(json.load(open('live-code/code/live/a72_switch.json')).get('new_model_test_from') or '')")
+          [ -n "$from" ] || { echo "the message is switched off"; exit 0; }
+          evening=$(tail -n 1 records/data/live/new_model/index.csv | cut -d, -f2)
+          [[ "$evening" < "$from" ]] && { echo "before the first TEST evening"; exit 0; }
+          [ "$(date -u +%s)" -lt "$(date -u -d "$evening +1 day 04:30" +%s)" ] || { echo "too late to send"; exit 0; }
+          if grep -q "^${evening}_M,.*,sent," records/data/live/sent_log.csv; then echo "sent before"; exit 0; fi
+          curl -sS -o /dev/null -w '%{http_code}\n' -m 30 --retry 3 -X POST -H "Authorization: Bearer $T" -H "Accept: application/vnd.github+json" \
+            https://api.github.com/repos/Kemo-Stock/microcap-signal-lab-data/actions/workflows/restart_test.yml/dispatches -d '{"ref":"main","inputs":{"what":"newmodel"}}' | grep -qx 204 || { echo "::error::the lab's TEST job could not be started"; exit 1; }
       - name: Red when the evening was not recorded
         if: steps.rows.outputs.rc != '0'
         run: |

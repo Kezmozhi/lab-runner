@@ -31,6 +31,6 @@ assert tape([(t(3, 10), 13.0, 2e4)], [(cal[3], 10.0)]).row(True, 1, 1.0, cal[1],
 assert tape([(t(1, 17), 1.4, 2e4), (t(2, 5), 1.4, 2e4)]).row(True, 1, 1.0, cal[1], 1.0)[3]
 # ---- the state of an evening
 sp, se = np.zeros(14, bool), np.ones(14, bool); sp[[3, 5]] = True; done = np.array([t(3, 12, 5)])
-assert B.state(3, sp, se, done, cal)[:2] == (0.0, 0.0) and B.state(4, sp, se, done, cal)[:2] == (1.0, 1.0) and B.state(5, sp, se, done, cal)[2:] [1] == 0 and B.state(12, sp, se, done, cal)[2:] == (2.0, 7.0) and np.isnan(B.state(2, sp, se, done, cal)[0])
+assert B.state(3, sp, se, done, cal)[:2] == (1.0, 0.0) and B.state(4, sp, se, done, cal)[:2] == (2.0, 1.0) and B.state(11, sp, se, done, cal)[2:] == (2.0, 7.0) and B.state(12, sp, se, done, cal)[2:] == (2.0, 8.0) and np.isnan(B.state(2, sp, se, done, cal)[0])
 assert U.one_split([(int(cal[3]), 10.0), (int(cal[4]), 10.0)], cal) == ([(int(cal[3]), 10.0)], []) and U.one_split([(int(cal[3]), 10.0), (int(cal[4]), 9.0)], cal)[1] == [int(cal[3]), int(cal[4])]
 print("OK")

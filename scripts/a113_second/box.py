@@ -6,6 +6,7 @@ SHUT = ("a111_rounds_v2/round_3", "a111_rounds_v1", "spikes3y_a_v1/locked", "spi
 
 def allowed(p):
     """no file of 2026, none of July to December 2025, none of the closed folders"""
+    p = p.replace("sandbox_backup_2026-11-10/", "")                                            # the day of a backup, not of its rows
     return not any(x in p for x in SHUT)
 
 

@@ -77,7 +77,7 @@ def stock_job(k):
                     continue
                 tape.cal = np.append(cal, cal[-1] + 1 + np.arange(5)); T, K, F, st = tape.row(night, j, p, cal[i], c); tape.cal = cal; closed = False
             elif not p > 0:
-                out.append((k, night, j, p, -1, -1, -1, False, np.nan, True)); continue
+                out.append((k, night, j, p, -1, -1, -1, False, np.nan, True, 0, False)); continue
             else:
                 T, K, F, st = tape.row(night, j, p, cal[i], c); closed = True
             if K >= 0 and not blind and not (night and st):
@@ -87,7 +87,7 @@ def stock_job(k):
                 if not night and p >= 1.8 * c:
                     js[0] = False
                 odd = js.any() or any(cal[j] < d <= cal[w + 4] for d in bad); y = np.nan if odd or blind else 1.0 if T >= 0 else np.nan if lost else 0.0
-                out.append((k, night, j, p, *((-1, -1, -1) if odd or blind else (T, K, F)), st, y, False))
+                out.append((k, night, j, p, *((-1, -1, -1) if odd or blind else (T, K, F)), st, y, False, lost, bool(odd or blind)))
     done = np.sort(np.array(done, np.int64)); st = [(k, i, B.evening(tape, cal[i], c), *B.state(i, spark, seen, done, cal, w0=G["w0"])) for i, c in zip(G["nights"][k], G["closes"][k])]
     return out, st
 
@@ -106,7 +106,7 @@ def everything(P, acc, L, X, cal, bars, early, usable, codes, D, workers=4, row0
     c = acc["stock_id"].map(codes).to_numpy(); i = np.searchsorted(cal, num(acc["date"])); cl = acc["close"].to_numpy(float); G["nights"], G["closes"] = group(c, i), group(c, cl); todo = sorted(G["nights"])
     with mp.get_context("fork").Pool(workers) as pool:
         got = pool.map(stock_job, todo, chunksize=40)
-    rows = pd.DataFrame([r for o, _ in got for r in o], columns=["code", "night_line", "i", "price", "T", "K", "F", "stood", "touch30", "no_price"]); states = pd.DataFrame([r for _, s_ in got for r in s_], columns=["code", "i"] + R.STATE)
+    rows = pd.DataFrame([r for o, _ in got for r in o], columns=["code", "night_line", "i", "price", "T", "K", "F", "stood", "touch30", "no_price", "lost", "odd"]); states = pd.DataFrame([r for _, s_ in got for r in s_], columns=["code", "i"] + R.STATE)
     return rows, states
 
 

@@ -35,8 +35,7 @@ def main(box):
     out["range"] = {"lines": n_lines, "stored": int(np.isfinite(b).sum()), "same": int(np.isclose(a, b, rtol=1e-5, atol=1e-7)[np.isfinite(b)].sum()), "rows_without": int(np.isnan(a).sum()), "ranked_without_stored": int((night["ranked2"] & ~np.isfinite(b)).sum())}
     s = sc[sc["line"] == "night"]; night = night.merge(s[["stock", "date", "A", "B"]], on=["stock", "date"], how="left"); inside = (night["w"] >= first) & (night["w"] <= last)
     out["scores"] = {"night_rows_in_the_window": int(inside.sum()), "with_A": int(night.loc[inside, "A"].notna().sum()), "scored_rows_without_a_stored_row": int((~pd.MultiIndex.from_frame(s[["stock", "date"]]).isin(pd.MultiIndex.from_frame(night[["stock", "date"]]))).sum()), "equal_scores_in_a_session": int(night[inside & night["A"].notna()].duplicated(["w", "A"]).sum())}
-    for name, x in {"evening to the next session alone": (False, False), "full day quiet": (True, False), "start on its day": (False, True), "both": (True, True)}.items():
-        S.FULL_DAY_QUIET, S.START_ON_ITS_DAY = x
+    for name in ("as the text says",):
         W = S.world(night, day, cal); ev = S.all_spikes(W, first, last); all_ = len(ev); ev = ev[ev["mcap"] < S.CAP].reset_index(drop=True); q = S.restart_state(W, night, cal); d = pd.concat([night, q], axis=1); d = d[inside & (d["mcap"] < S.CAP)]
         out.setdefault("rows_already", int((night["already"] == 1).sum())); out.setdefault("already_and_touching", int(((night["already"] == 1) & (night["touch30"] == 1)).sum()))
         o = {"spikes_all_sizes": all_, "spikes_under_60M": len(ev), "restarts": int(ev["restart"].sum()), "by_rule_2": int(ev["by_rule_2"].sum()), "lists": {}}

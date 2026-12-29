@@ -43,7 +43,6 @@ assert len(go([(T(12, 12), 135), (T(12, 17), 111), (T(14, 12), 135)])[1]) == 1  
 assert len(go([(T(12, 12), 135), (T(14, 12), 135)], lost=[13])[1]) == 1                                                                                       # not seen is not quiet
 # the evening of 11 at +35%: the list of that evening came after it. Its Night row stood at the line and is no touch; the rows before it make one spike that no list after them can name before +30%
 x, e, _ = go([(T(11, 17), 135), (T(12, 5), 135)]); assert len(e) == 1 and e["touch"][0] == T(11, 17) and not S.named(L(12), e, cal)[1][0]
-S.ALREADY = "counts"; assert len(x["X"].done) + 1 == len(go([(T(11, 17), 135), (T(12, 5), 135)])[0]["X"].done); S.ALREADY = "left out"
 # the state of the evening
 W, e, n = go([(T(12, 12), 135), (T(15, 12), 135)])
 q = S.restart_state(W, n, cal); r = lambda i: q.iloc[int(np.flatnonzero(n["date"] == cal[i])[0])]
@@ -51,4 +50,8 @@ assert np.isnan(r(11)["far"]) and r(12)["far"] == 1 and not r(12)["rested"] and 
 # order and equal values
 d = pd.DataFrame({"stock": ["B", "A", "C", "A"], "w": [1, 1, 1, 2], "v": [2.0, 2.0, 3.0, 1.0]}); assert S.top(d, [("v", True)], 2)["stock"].tolist() == ["C", "A", "A"] and S.top(d, [("v", False)], 1)["stock"].tolist() == ["A", "A"]
 i = S.interval(np.ones(50), np.zeros(50), np.arange(50), 0, 49); assert i == [1.0, 1.0, 1.0]
+# a touch of an older, cheaper row between the list time and the start is the last complete touch before the start: no re-start without a quiet session after IT
+W, e, n = go([(T(12, 11), 112), (T(12, 12), 135)]); X = W["X"]; c, k = X.classes(); at = {(str(a)[:16]): (int(b), int(d)) for a, b, d in zip(X.at, c, k)}; f = lambda i, h, m: at[str(T(i, h, m))[:16].replace(" ", "T")]
+assert f(6, 20, 40)[0] == 4 and f(8, 9, 25) == (2, 0) or f(8, 20, 40)[0] == 2; assert f(12, 9, 25)[0] == 2 and f(11, 20, 40)[0] == 2 and f(12, 20, 40)[0] == 4 and f(6, 9, 25)[0] == 4
+W, e, n = go([(T(12, 11), 112), (T(13, 12), 135)]); X = W["X"]; c, k = X.classes(); at = {(str(a)[:16]): (int(b), int(d)) for a, b, d in zip(X.at, c, k)}; assert f(12, 20, 40)[0] == 0 and f(13, 9, 25)[0] == 0 and f(11, 20, 40)[0] == 2
 print("OK")

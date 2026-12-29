@@ -92,8 +92,8 @@ def state(i, spark, seen, done, cal, back=20, near=10, w0=0):
     """touch_ago, cooled, sparks10, spark_ago of the evening of session i, from what was known at 20:40. spark, seen: per session; done: the sorted moments at which touches were complete"""
     now = cal[i] * DAY + LATE; k = np.searchsorted(done, now, side="right"); ago = cool = np.nan
     if k:
-        s = int(np.searchsorted(cal, (done[k - 1] - 5) // DAY)); a = i - s
+        s = int(np.searchsorted(cal, (done[k - 1] - 5) // DAY)); a = i + 1 - s                                  # sessions to the coming one
         if a <= back:
             ago, cool = float(a), float((~spark[s + 1:i + 1] & seen[s + 1:i + 1]).any())
-    z = spark[max(i - near + 1, 0):i + 1]; n = float(z.sum()) if i - near + 1 >= w0 and seen[max(i - near + 1, 0):i + 1].any() else np.nan
-    j = np.flatnonzero(spark[max(i - back + 1, 0):i + 1]); return ago, cool, n, float(len(spark[max(i - back + 1, 0):i + 1]) - 1 - j[-1]) if len(j) else np.nan
+    z = spark[max(i - near + 1, 0):i + 1]; n = float(z.sum()) if i - near + 1 > w0 else np.nan
+    j = np.flatnonzero(z); return ago, cool, n, float(len(z) - j[-1]) if len(j) and n == n else np.nan

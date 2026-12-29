@@ -10,7 +10,7 @@ NAT = np.datetime64("NaT", "ns")
 EVENING_TOUCH_IS_NEXT = False                 # the text does not say to which session a touch after 16:05 belongs; both readings are counted
 
 FULL_DAY_QUIET, START_ON_ITS_DAY = True, True         # a full session ends at 20:00: a print of its own evening spoils it too (as well as the next one); a start at 17:00 lies on its own day
-ALREADY = "left out"                          # "left out" of touches altogether; "opens none": opens no spike and is a touch all the same; "counts": like any other row
+ALREADY = "opens none"                         # "left out" of touches altogether; "opens none": opens no spike and is a touch all the same; "counts": like any other row
 
 
 class Stock:
@@ -20,9 +20,9 @@ class Stock:
         if (i < 0).any():
             raise ValueError("a row on a day that is no session")
         self.at, self.w = d + np.where(night, EVE, MORN), i + night
-        o = np.argsort(self.at, kind="stable"); self.at, self.w, night, i = self.at[o], self.w[o], night[o], i[o]
+        o = np.argsort(self.at, kind="stable"); self.at, self.w, night, i = self.at[o], self.w[o], night[o], i[o]; self.night = night
         x = lambda c: g[c].to_numpy()[o]
-        self.hit = x("touch30").astype(float) == 1; stood = x("already").astype(float) == 1; self.T, self.K, self.F = (x(c).astype("datetime64[ns]") for c in ("first_touch", "first_known_touch", "first_10")); self.mcap = x("mcap").astype(float)
+        self.hit = x("touch30").astype(float) == 1; stood = self.stood = x("already").astype(float) == 1; self.blank = np.isnan(x("touch30").astype(float)); self.row = g.index.to_numpy()[o]; self.T, self.K, self.F = (x(c).astype("datetime64[ns]") for c in ("first_touch", "first_known_touch", "first_10")); self.mcap = x("mcap").astype(float)
         lost, odd = x("sessions_not_covered").astype(float), (x("crosses_a_split").astype(float) == 1) | (x("splits_contradict").astype(float) == 1)
         # what is known of each session
         self.quiet, self.quiet_past = np.zeros(n + 6, bool), np.zeros(n + 6, bool); whole, whole_past = np.zeros(n + 6, bool), np.zeros(n + 6, bool)
@@ -71,12 +71,32 @@ class Stock:
         mine = np.flatnonzero((np.arange(len(self.at)) >= r) & (self.at < end)); fs = self.F[mine]; fs = fs[~np.isnat(fs)]; fs = fs[fs <= end]
         return first, min([first, *fs]) if len(fs) else first
 
+    def rose(self, r, end):
+        """did a print up to the touch stand 10% above the close before one of the list days?"""
+        f = self.F[r:][self.at[r:] <= end]; f = f[~np.isnat(f)]; return (f <= end).any()
+
+    def classes(self):
+        """section 2.2, per row in the order of the list times: 0 begun, 1 low base, 2 yes, 3 not known, 4 no; and the number of its spike"""
+        e = self.spikes(); ats = np.array([x["at"] for x in e], "datetime64[ns]"); c, k = np.full(len(self.at), 4), np.full(len(self.at), -1)
+        for r in range(len(self.at)):
+            i = int(np.searchsorted(ats, self.at[r], side="right")) - 1; x = e[i] if i >= 0 else None; touch = self.hit[r]; ahead = x is not None and self.at[r] < x["start"] and not self.stood[r]
+            if self.stood[r] or (touch and self.at[r] >= x["start"]):
+                c[r] = 0
+            elif (touch and (np.isnat(self.F[r]) or self.F[r] > self.T[r])) or (ahead and not x["rose"]):
+                c[r] = 1
+            elif ahead:
+                c[r] = 2
+            elif self.blank[r]:
+                c[r] = 3
+            k[r] = i if touch or ahead else -1
+        return c, k
+
     def spikes(self):
         out, before, open_T = [], None, None
         for r in np.flatnonzero(self.hit):
-            first, any_ = self.begin(r, self.T[r]); far, rest = self.rested(self.at[r], (self.day_no if START_ON_ITS_DAY else self.session)(any_)); new = before is None or self.w[r] - before > SPAN - 1
-            if new or (self.at[r] > open_T and rest):
-                out.append(dict(w=int(self.w[r]), at=self.at[r], touch=self.T[r], start=any_ if rest else first, start_round2=first, mcap=self.mcap[r], restart=bool(rest and far <= NEAR), by_rule_2=not new)); open_T = self.T[r]
+            first, any_ = self.begin(r, self.T[r]); far, rest = self.rested(any_, (self.day_no if START_ON_ITS_DAY else self.session)(any_)); new = before is None or self.w[r] - before > SPAN - 1; last = self.last_done(any_)
+            if new or (self.at[r] > open_T and rest and last >= open_T):
+                out.append(dict(w=int(self.w[r]), at=self.at[r], touch=self.T[r], start=any_ if rest else first, start_round2=first, rose=bool(self.rose(r, self.T[r])), mcap=self.mcap[r], restart=bool(rest and far <= NEAR), by_rule_2=not new)); open_T = self.T[r]
             before = self.w[r]
         return out
 

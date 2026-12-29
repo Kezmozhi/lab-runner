@@ -1,0 +1,763 @@
+"""Feature detective (29 December 2026): how every feature is built. INPUTS ONLY. Research only, not trading advice.
+Reads stored input tables and raw sources of the private archive up to 30 June 2025 and writes only into feature_audit_v1/ there.
+No touch, spike, return after the evening or hit rate is read or counted. The public log prints words and counts only.
+parts: src (sources by month), fp (fingerprints of every stored feature), pairs (twins), hyp (named doubts), rebuild (a sample made again by other code)."""
+import datetime as dt, json, os, sys, time, traceback
+import numpy as np, pandas as pd
+import pyarrow.parquet as pq
+
+REPO, OUT, ROOT = "Kemo2026/microcap-research-archive", "feature_audit_v1", os.environ.get("DET_ROOT", "/tmp/box")
+UNTIL, LAST, FIRST = pd.Timestamp("2025-06-30"), pd.Timestamp("2025-05-30"), pd.Timestamp("2024-01-02")
+SEED = 20261229
+A40 = ["runner_c20", "runner_c60", "runner_c250", "big_c20", "sess_since_run", "fade_run", "relvol", "relDV", "rng_z", "own_rng250", "gap", "cpos", "ret1", "up3", "max_ret5", "rng", "v5_50", "rng5_50", "dv_5_50",
+       "near_hi20", "pos_rng20", "hl_up5", "dn_streak", "ret5", "ret10", "ret20", "ret60", "zero20", "trd20", "vol20d", "off_high", "lndv0", "lpx", "ldv20", "lmcap", "mcap_known", "lshares", "turnover", "sub10c", "hist_n"]
+A45 = A40 + ["eve_move", "touch_ago", "cooled", "sparks10", "spark_ago"]
+B7 = ["news_class", "news_minutes", "news_asleep", "eve_trades_rel", "eve_bars_rel", "eve_usd_rel", "eve_days20"]
+SHUT = ("a111_rounds", "a111_recompute", "spikes3y", "restart_list", "reddit", "stocktwits")
+TOKEN = os.environ.get("HF_TOKEN", "")
+RES, ERR = {}, {}
+
+
+def get(p):
+    if any(x in p for x in SHUT):
+        raise PermissionError("closed")
+    q = os.path.join(ROOT, p)
+    if os.path.exists(q):
+        return q
+    from huggingface_hub import hf_hub_download
+    for k in range(4):
+        try:
+            return hf_hub_download(REPO, p, repo_type="dataset", token=TOKEN, local_dir=ROOT)
+        except Exception:
+            if k == 3:
+                raise
+            time.sleep(20 * (k + 1))
+
+
+def cols_of(p):
+    return list(pq.ParquetFile(get(p)).schema_arrow.names)
+
+
+def read(p, cols=None, filters=None):
+    have = cols_of(p)
+    use = None if cols is None else [c for c in cols if c in have]
+    return pd.read_parquet(get(p), columns=use, filters=filters)
+
+
+def day(x):
+    return pd.to_datetime(pd.Series(np.asarray(x))).astype("datetime64[ns]").dt.normalize().to_numpy()
+
+
+def keyed(d):
+    """the stock and the evening under one pair of names"""
+    s = "stock" if "stock" in d else "stock_id"
+    t = "date" if "date" in d else "night"
+    d = d.rename(columns={s: "stock", t: "date"})
+    d["stock"], d["date"] = d["stock"].astype(str), day(d["date"])
+    return d[d["date"] <= UNTIL]
+
+
+def num(d, feats):
+    for c in feats:
+        d[c] = pd.to_numeric(d[c], errors="coerce").astype("float32")
+    return d
+
+
+def spine():
+    have = cols_of("feature_gate_v1/spine.parquet")
+    feats = [c for c in A45 + B7 if c in have]
+    d = keyed(read("feature_gate_v1/spine.parquet", ["stock", "date", "close", "mcap", "sid"] + feats))
+    return num(d, feats), feats
+
+
+def card_names():
+    return list(json.load(open(get("feature_gate_v1/card_coverage.json")))["features"])
+
+
+def wave_names():
+    return list(json.load(open(get("feature_wave1_v1/coverage.json")))["features"])
+
+
+def card(feats=None, why=False):
+    names = card_names() if feats is None else feats
+    out = []
+    for q in ("2024Q1", "2024Q2", "2024Q3", "2024Q4", "2025Q1", "2025Q2"):
+        p = "feature_gate_v1/card/%s.parquet" % q
+        have = cols_of(p)
+        k = [c for c in ("stock", "stock_id", "date", "night") if c in have]
+        f = [c for c in names if c in have]
+        w = [c + "__why" for c in f if c + "__why" in have] if why else []
+        out.append(num(keyed(read(p, k + f + w)), f))
+    d = pd.concat(out, ignore_index=True)
+    return d, [c for c in names if c in d]
+
+
+def wave():
+    names = wave_names()
+    have = cols_of("feature_wave1_v1/wave1.parquet")
+    k = [c for c in ("stock", "stock_id", "date", "night") if c in have]
+    f = [c for c in names if c in have]
+    return num(keyed(read("feature_wave1_v1/wave1.parquet", k + f)), f), f
+
+
+def u60_of(sp):
+    return sp[["stock", "date"]].assign(u60=(sp["mcap"] < 60e6).to_numpy())
+
+
+# ------------------------------------------------------------------ fingerprints
+def fingerprint(d, feats, u60):
+    """per feature: the whole table, and month by month under $60M"""
+    out, month = {}, pd.DatetimeIndex(d["date"]).to_period("M").astype(str).to_numpy()
+    months = sorted(set(month))
+    for c in feats:
+        x = d[c].to_numpy("float64")
+        ok = np.isfinite(x)
+        v = x[ok]
+        o = {"rows": int(len(x)), "missing": round(float(1 - ok.mean()), 5), "infinite": int(np.isinf(x).sum())}
+        if len(v):
+            vals, cnt = np.unique(v, return_counts=True)
+            o.update(zero=round(float((v == 0).mean()), 5), min=float(v.min()), max=float(v.max()), median=float(np.median(v)), p01=float(np.quantile(v, 0.01)), p99=float(np.quantile(v, 0.99)),
+                     different=int(len(vals)), most_common=float(vals[cnt.argmax()]), most_common_share=round(float(cnt.max() / len(v)), 5), at_max=round(float((v == v.max()).mean()), 5),
+                     at_min=round(float((v == v.min()).mean()), 5), negative=round(float((v < 0).mean()), 5), whole_numbers=bool(np.all(v == np.round(v))))
+        by = {}
+        for m in months:
+            k = (month == m) & u60
+            xm = x[k]
+            f = np.isfinite(xm)
+            by[m] = [int(k.sum()), round(float(1 - f.mean()), 4) if k.any() else None, round(float((xm[f] == 0).mean()), 4) if f.any() else None, float(np.median(xm[f])) if f.any() else None,
+                     float(xm[f].min()) if f.any() else None, float(xm[f].max()) if f.any() else None, int(len(np.unique(xm[f])))]
+        o["months_under_60M"] = by
+        miss = [b[1] for b in by.values() if b[1] is not None]
+        med = [b[3] for b in by.values() if b[3] is not None]
+        o["missing_month_range"] = [min(miss), max(miss)] if miss else None
+        if len(med) > 3:
+            dm = np.abs(np.diff(med))
+            s = np.median(dm) + 1e-12
+            o["largest_median_step_in_typical_steps"] = round(float(dm.max() / s), 1) if np.isfinite(dm.max() / s) and dm.max() > 0 else 0.0
+            o["month_of_largest_step"] = list(by)[int(dm.argmax()) + 1]
+        out[c] = o
+    return out
+
+
+def part_fp():
+    sp, sf = spine()
+    u = u60_of(sp)
+    RES["fp_spine"] = fingerprint(sp, sf, (sp["mcap"] < 60e6).to_numpy())
+    RES["spine_rows"] = {"rows": len(sp), "under_60M": int((sp["mcap"] < 60e6).sum()), "first": str(sp["date"].min().date()), "last": str(sp["date"].max().date()), "stocks": int(sp["stock"].nunique()),
+                         "mcap_missing": int(sp["mcap"].isna().sum()), "duplicates": int(sp.duplicated(["stock", "date"]).sum())}
+    del sp
+    c, cf = card(why=True)
+    c = c.merge(u, on=["stock", "date"], how="left")
+    RES["card_rows"] = {"rows": len(c), "without_a_spine_row": int(c["u60"].isna().sum()), "duplicates": int(c.duplicated(["stock", "date"]).sum())}
+    m = c["u60"].eq(True).to_numpy()
+    RES["fp_card"] = fingerprint(c, cf, m)
+    why = {}
+    for f in cf:
+        if f + "__why" in c:
+            w = c[f + "__why"].to_numpy()
+            x = c[f].to_numpy("float64")
+            why[f] = {"reasons_under_60M": {str(int(k)): int(v) for k, v in zip(*np.unique(w[m], return_counts=True))}, "value_beside_a_no_data_mark": int((np.isfinite(x) & (w != 0)).sum()),
+                      "no_value_beside_has_a_value": int((~np.isfinite(x) & (w == 0)).sum())}
+    RES["card_why"] = why
+    del c
+    w, wf = wave()
+    w = w.merge(u, on=["stock", "date"], how="left")
+    RES["wave_rows"] = {"rows": len(w), "without_a_spine_row": int(w["u60"].isna().sum()), "duplicates": int(w.duplicated(["stock", "date"]).sum()), "last": str(w["date"].max().date())}
+    RES["fp_wave"] = fingerprint(w, wf, w["u60"].eq(True).to_numpy())
+
+
+# ------------------------------------------------------------------ twins
+def part_pairs():
+    sp, sf = spine()
+    sp = sp[(sp["mcap"] < 60e6) & (sp["date"] <= LAST)]
+    sp = sp.sample(n=min(70000, len(sp)), random_state=SEED)[["stock", "date"] + sf].rename(columns={c: "A." + c for c in sf})
+    c, cf = card()
+    j = sp.merge(c[["stock", "date"] + cf].rename(columns={k: "C." + k for k in cf}), on=["stock", "date"], how="left")
+    del c
+    w, wf = wave()
+    j = j.merge(w[["stock", "date"] + wf].rename(columns={k: "W." + k for k in wf}), on=["stock", "date"], how="left")
+    del w
+    X = j.drop(columns=["stock", "date"])
+    X = X.loc[:, X.nunique(dropna=True) > 1]
+    names = list(X.columns)
+    pear = X.corr(min_periods=3000).to_numpy()
+    spear = X.rank().corr(min_periods=3000).to_numpy()
+    out = []
+    for a in range(len(names)):
+        for b in range(a + 1, len(names)):
+            p, s = pear[a, b], spear[a, b]
+            if (np.isfinite(p) and abs(p) >= 0.97) or (np.isfinite(s) and abs(s) >= 0.985):
+                x, y = X.iloc[:, a].to_numpy("float64"), X.iloc[:, b].to_numpy("float64")
+                both = np.isfinite(x) & np.isfinite(y)
+                out.append({"a": names[a], "b": names[b], "pearson": round(float(p), 5) if np.isfinite(p) else None, "spearman": round(float(s), 5) if np.isfinite(s) else None, "both_known": int(both.sum()),
+                            "equal": round(float(np.isclose(x[both], y[both], rtol=1e-4, atol=1e-6).mean()), 5) if both.any() else None,
+                            "missing_together": round(float((np.isfinite(x) == np.isfinite(y)).mean()), 5)})
+    RES["pairs"] = {"columns": len(names), "rows": len(X), "constant_or_empty": [c for c in j.columns if c not in names and c not in ("stock", "date")], "twins": out}
+
+
+# ------------------------------------------------------------------ sources by month
+def by_month(t, extra=None):
+    m = pd.DatetimeIndex(pd.to_datetime(t)).to_period("M").astype(str)
+    return pd.Series(1, index=m).groupby(level=0).sum().to_dict() if extra is None else pd.DataFrame(extra).assign(m=m).groupby("m").mean().round(4).to_dict()
+
+
+def part_src():
+    P = read("v11r/stage1/prices_daily.parquet", ["sid", "date", "c", "v", "n", "dv", "raw_c", "fac", "vw"], [("date", ">=", pd.Timestamp("2018-01-01")), ("date", "<=", UNTIL)])
+    P["date"] = day(P["date"])
+    m = pd.DatetimeIndex(P["date"]).to_period("M").astype(str)
+    tr = (P["n"] > 0) & (P["v"] > 0)
+    g = pd.DataFrame({"m": m, "rows": 1, "traded": tr.astype(float), "n_missing": P["n"].isna().astype(float), "factor_not_one": (np.abs(P["fac"] - 1) > 1e-9).astype(float),
+                      "dollars": P["dv"].where(tr), "raw_close": P["raw_c"].where(tr), "sid": P["sid"]})
+    a = g.groupby("m").agg(rows=("rows", "sum"), series=("sid", "nunique"), traded=("traded", "mean"), n_missing=("n_missing", "mean"), factor_not_one=("factor_not_one", "mean"), median_dollars=("dollars", "median"),
+                           median_raw_close=("raw_close", "median"))
+    RES["src_prices"] = a.round(4).to_dict("index")
+    del P, g
+    cu = cols_of("v11r/stage1/universe_daily.parquet")
+    RES["universe_columns"] = cu
+    U = read("v11r/stage1/universe_daily.parquet", ["stock_id", "sid", "date", "shares", "mcap", "sec_type", "member", "sic", "shares_src", "shares_age"], [("date", "<=", UNTIL)])
+    U["date"] = day(U["date"])
+    m = pd.DatetimeIndex(U["date"]).to_period("M").astype(str)
+    g = pd.DataFrame({"m": m, "rows": 1, "shares_known": U["shares"].notna().astype(float), "mcap_known": U["mcap"].notna().astype(float), "sic_known": U["sic"].notna().astype(float) if "sic" in U else np.nan,
+                      "common": (U["sec_type"].astype(str) == "common").astype(float), "member_in": (U["member"].astype(str) == "in").astype(float), "shares": U["shares"], "age": U["shares_age"] if "shares_age" in U else np.nan,
+                      "stock": U["stock_id"].astype(str)})
+    a = g.groupby("m").agg(rows=("rows", "sum"), stocks=("stock", "nunique"), shares_known=("shares_known", "mean"), mcap_known=("mcap_known", "mean"), sic_known=("sic_known", "mean"), common=("common", "mean"),
+                           member_in=("member_in", "mean"), median_shares=("shares", "median"), median_share_age=("age", "median"))
+    RES["src_universe"] = a.round(4).to_dict("index")
+    if "shares_src" in U:
+        RES["src_universe_share_sources"] = {str(k): int(v) for k, v in U.loc[U["date"] >= FIRST, "shares_src"].astype(str).value_counts().items()}
+    del U, g
+    for name, p, t in (("filings", "v11r/stage1/records/filings.parquet", "available_at"), ("releases", "v11r/stage1/records/releases.parquet", "available_at"), ("short_interest", "v11r/stage1/records/short_interest.parquet", "available_at"),
+                       ("halts", "v11r/stage1/records/halts.parquet", "available_at"), ("form144", "v11r/stage1/records/form144.parquet", "available_at"), ("insider", "v11r/stage1/records/insider.parquet", "available_at"),
+                       ("events", "v11r/stage2/events.parquet", "available_at"), ("threshold", "v11r/stage1/records/threshold.parquet", "available_at"), ("ftd", "v11r/stage1/records/ftd.parquet", "available_at"),
+                       ("short_volume", "v11r/stage1/records/short_volume.parquet", "available_at")):
+        try:
+            have = cols_of(p)
+            d = read(p, ["stock_id", t, "ts_quality", "event_time"])
+            d[t] = pd.to_datetime(d[t])
+            d = d[(d[t] <= UNTIL + pd.Timedelta(days=1)) & (d[t] >= pd.Timestamp("2018-01-01"))]
+            m = d[t].dt.to_period("M").astype(str)
+            o = {"columns": have, "records": pd.Series(1, index=m).groupby(level=0).sum().to_dict(), "without_a_stock": round(float(d["stock_id"].isna().mean()), 4)}
+            if "ts_quality" in d:
+                q = d["ts_quality"].astype(str)
+                o["time_quality"] = {str(k): int(v) for k, v in q.value_counts().items()}
+                o["date_only_share_by_month"] = (~q.isin(["exact", "newswire"])).groupby(m.to_numpy()).mean().round(4).to_dict()
+            hr = d[t].dt.hour * 60 + d[t].dt.minute
+            o["at_midnight_share"] = round(float((hr == 0).mean()), 4)
+            o["after_2040_share"] = round(float((hr > 20 * 60 + 40).mean()), 4)
+            if "event_time" in d:
+                lag = (d[t] - pd.to_datetime(d["event_time"])).dt.total_seconds() / 86400
+                o["lag_days"] = {"median": float(np.nanmedian(lag)), "p05": float(np.nanquantile(lag, 0.05)), "p95": float(np.nanquantile(lag, 0.95)), "negative": int((lag < 0).sum())}
+            RES["src_" + name] = o
+        except Exception as e:
+            ERR["src_" + name] = repr(e)[:300]
+
+
+# ------------------------------------------------------------------ named doubts
+def split_table():
+    S = read("v11r/stage1/splits.parquet")
+    S["eff"] = day(S["eff"])
+    return S[S["eff"] <= UNTIL]
+
+
+def stock_of_sid():
+    U = read("v11r/stage1/universe_daily.parquet", ["stock_id", "sid", "date"], [("date", "<=", UNTIL), ("date", ">=", pd.Timestamp("2022-01-01"))])
+    U["date"] = day(U["date"])
+    return U
+
+
+def days_since(rows, ev):
+    """calendar days from the newest event of the stock at or before the row's day (nan without one). ev: stock, eff"""
+    ev = ev.sort_values("eff")
+    r = rows[["stock", "date"]].reset_index().sort_values("date")
+    x = pd.merge_asof(r, ev.rename(columns={"eff": "e"}), left_on="date", right_on="e", by="stock", direction="backward").set_index("index").sort_index()
+    return ((x["date"] - x["e"]).dt.days).to_numpy("float64")
+
+
+def share(m):
+    m = np.asarray(m, float)
+    return None if not len(m) else round(float(np.nanmean(m)), 5)
+
+
+def part_hyp():
+    H = {}
+    sp, sf = spine()
+    u = u60_of(sp)
+    S = split_table()
+    H["splits_columns"] = list(S.columns)
+    UM = stock_of_sid()
+    own = UM.drop_duplicates(["sid", "stock_id"])[["sid", "stock_id"]].rename(columns={"stock_id": "stock"})
+    own["stock"] = own["stock"].astype(str)
+    ev = S.merge(own, on="sid")[["stock", "eff", "split_ratio"]].drop_duplicates(["stock", "eff"])
+    rev = ev[ev["split_ratio"] < 1 / 1.2]
+    H["reverse_splits_2024_to_mid_2025"] = int(((rev["eff"] >= FIRST)).sum())
+    c, cf = card(["sh_chg120", "days_since_rs", "si_now_sh", "si_now_change", "si_now_dtc", "si_sh", "dtc", "si_float", "si_change", "turn5_shares", "turn20_shares", "turn5_float", "float_turn_sessions", "g80_g9", "n30_250",
+                  "off_high", "lpx", "turnover", "below1_30", "t3_float_under_20m", "t1_mcap_under_50m", "supply_open", "acc_age", "lock_days_to_end", "ssr_active", "ten_cent", "t_runner_c250", "t_sess_since_run", "rs3y"])
+    c = c.merge(u, on=["stock", "date"], how="left")
+    c = c[c["u60"].eq(True)].reset_index(drop=True)
+    d_rs = days_since(c, rev[["stock", "eff"]])
+    near, far = d_rs <= 170, ~(d_rs <= 250)
+    x = c["sh_chg120"].to_numpy("float64")
+    H["sh_chg120"] = {"rows_known": int(np.isfinite(x).sum()), "exactly_zero": share(x[np.isfinite(x)] == 0), "rows_with_a_reverse_split_in_170_days": int((near & np.isfinite(x)).sum()),
+                      "share_of_known_rows": share(near[np.isfinite(x)]), "under_minus_half_after_a_split": share(x[near & np.isfinite(x)] < -0.5), "under_minus_half_elsewhere": share(x[far & np.isfinite(x)] < -0.5),
+                      "median_after_a_split": float(np.nanmedian(x[near])) if near.any() else None, "median_elsewhere": float(np.nanmedian(x[far])), "all_rows_under_minus_half": int((x < -0.5).sum()),
+                      "of_them_after_a_split": int(((x < -0.5) & near).sum())}
+    # the split-neutral reading of the same feature: the share count of both days on one share scale
+    try:
+        Uv = read("v11r/stage1/universe_daily.parquet", ["stock_id", "sid", "date", "shares"], [("date", "<=", UNTIL), ("date", ">=", pd.Timestamp("2023-01-01"))])
+        Uv["date"], Uv["stock"] = day(Uv["date"]), Uv["stock_id"].astype(str)
+        Pf = read("v11r/stage1/prices_daily.parquet", ["sid", "date", "fac"], [("date", "<=", UNTIL), ("date", ">=", pd.Timestamp("2023-01-01"))])
+        Pf["date"] = day(Pf["date"])
+        Uv = Uv.merge(Pf, on=["sid", "date"], how="left")
+        Uv = Uv.sort_values(["stock", "date", "shares"]).drop_duplicates(["stock", "date"], keep="last")
+        cal = np.sort(Uv["date"].unique())
+        pos = pd.Series(np.arange(len(cal)), index=cal)
+        Uv["t"] = Uv["date"].map(pos).to_numpy()
+        k = Uv.set_index(["stock", "t"])[["shares", "fac"]]
+        r = c[["stock", "date"]].assign(t=c["date"].map(pos).to_numpy())
+        now = k.reindex(pd.MultiIndex.from_arrays([r["stock"], r["t"]])).to_numpy("float64")
+        past = k.reindex(pd.MultiIndex.from_arrays([r["stock"], r["t"] - 120])).to_numpy("float64")
+        with np.errstate(all="ignore"):
+            plain = np.log(now[:, 0] / past[:, 0])
+            neutral = np.log(now[:, 0] * now[:, 1] / (past[:, 0] * past[:, 1]))          # shares x factor = shares on the scale without splits
+        ok = np.isfinite(x) & np.isfinite(plain)
+        H["sh_chg120"].update(my_plain_equals_stored=share(np.isclose(x[ok], plain[ok], atol=2e-3)), rows_compared=int(ok.sum()),
+                              stored_zero_where_a_count_is_missing=int(((x == 0) & ~np.isfinite(plain)).sum()), stored_zero_rows=int((x == 0).sum()),
+                              neutral_differs_from_stored_by_over_0_2=int((np.isfinite(neutral) & np.isfinite(x) & (np.abs(neutral - x) > 0.2)).sum()),
+                              neutral_median_after_a_split=float(np.nanmedian(neutral[near])), neutral_under_minus_half_after_a_split=share(neutral[near & np.isfinite(neutral)] < -0.5),
+                              neutral_over_plus_half_after_a_split=share(neutral[near & np.isfinite(neutral)] > 0.5), neutral_over_plus_half_elsewhere=share(neutral[far & np.isfinite(neutral)] > 0.5))
+        # share count across a split day: does it move with the split?
+        Uv = Uv.sort_values(["sid", "date"])
+        g = Uv.groupby("sid", sort=False)
+        with np.errstate(all="ignore"):
+            step = np.log((Uv["fac"] / g["fac"].shift(1)).to_numpy("float64"))
+            sh = np.log((Uv["shares"] / g["shares"].shift(1)).to_numpy("float64"))
+        sd = np.isfinite(step) & (np.abs(step) > 0.05) & (Uv["date"] >= FIRST).to_numpy()
+        H["share_count_on_split_days"] = {"split_days_with_both_counts": int((sd & np.isfinite(sh)).sum()), "count_moves_with_the_split": int((sd & np.isfinite(sh) & (np.abs(sh - step) < 0.2)).sum()),
+                                          "count_does_not_move": int((sd & np.isfinite(sh) & (np.abs(sh) < 0.05)).sum()), "split_days_without_a_count": int((sd & ~np.isfinite(sh)).sum())}
+        del Uv, Pf, k
+    except Exception as e:
+        ERR["hyp_sh_neutral"] = repr(e)[:300]
+    for f in ("si_now_sh", "si_sh", "si_float"):
+        v = c[f].to_numpy("float64")
+        ok = np.isfinite(v)
+        H[f] = {"known": int(ok.sum()), "at_or_over_half_in_25_days_after_a_reverse_split": share(v[ok & (d_rs <= 25)] >= 0.5), "rows_25_days": int((ok & (d_rs <= 25)).sum()),
+                "at_or_over_half_days_26_to_60": share(v[ok & (d_rs > 25) & (d_rs <= 60)] >= 0.5), "at_or_over_half_elsewhere": share(v[ok & far] >= 0.5), "at_the_cap_of_one": int((v >= 1).sum()),
+                "at_the_cap_within_25_days": int(((v >= 1) & (d_rs <= 25)).sum()), "median_25_days": float(np.nanmedian(v[d_rs <= 25])) if (ok & (d_rs <= 25)).any() else None, "median_elsewhere": float(np.nanmedian(v[far]))}
+    for f in ("si_now_change", "si_change"):
+        v = c[f].to_numpy("float64")
+        ok = np.isfinite(v)
+        w = ok & (d_rs >= 8) & (d_rs <= 45)
+        H[f] = {"known": int(ok.sum()), "fall_of_60_per_cent_or_more_days_8_to_45_after_a_reverse_split": share(v[w] <= -0.6), "rows": int(w.sum()), "elsewhere": share(v[ok & far] <= -0.6), "at_minus_one": int((v <= -1).sum()),
+                "min": float(np.nanmin(v)), "max": float(np.nanmax(v))}
+    for f in ("turn5_shares", "turn20_shares", "turn5_float"):
+        v = c[f].to_numpy("float64")
+        ok = np.isfinite(v)
+        H[f] = {"known": int(ok.sum()), "median_25_days_after_a_reverse_split": float(np.nanmedian(v[ok & (d_rs <= 25)])) if (ok & (d_rs <= 25)).any() else None, "median_elsewhere": float(np.nanmedian(v[ok & far])),
+                "over_ten_turns": int((v > 10).sum()), "over_ten_within_25_days": int(((v > 10) & (d_rs <= 25)).sum()), "p99": float(np.nanquantile(v, 0.99)), "max": float(np.nanmax(v))}
+    a, b, g9 = c["days_since_rs"].to_numpy("float64"), d_rs, c["g80_g9"].to_numpy("float64")
+    ok = np.isfinite(a)
+    mine = np.where(np.isfinite(b) & (b <= 365), b, 400.0)
+    H["days_since_rs"] = {"known": int(ok.sum()), "equal_to_my_days_from_the_split_table": share(np.isclose(a[ok], mine[ok])), "stored_400_where_my_table_has_a_split_in_365_days": int((ok & (a == 400) & (b <= 365)).sum()),
+                          "stored_under_400_where_my_table_has_none": int((ok & (a < 400) & ~(b <= 365)).sum()), "at_400": share(a[ok] == 400), "negative": int((a < 0).sum()),
+                          "g80_g9_known": int(np.isfinite(g9).sum()), "g80_g9_at_365": share(g9[np.isfinite(g9)] == 365), "g80_g9_equals_days_since_rs_where_both_under_365": share(np.isclose(g9, a)[(g9 < 365) & (a < 365)]),
+                          "g80_g9_under_365_and_days_since_rs_400": int(((g9 < 365) & (a == 400)).sum()), "g80_g9_365_and_days_since_rs_under_365": int(((g9 == 365) & (a < 365)).sum())}
+    # the 40 inputs: history cut by a change of price series
+    first_seen = UM.assign(stock=UM["stock_id"].astype(str)).groupby("stock")["date"].min()
+    series = UM.assign(stock=UM["stock_id"].astype(str)).groupby("stock")["sid"].nunique()
+    s6 = sp[(sp["mcap"] < 60e6)]
+    old = (s6["date"] - s6["stock"].map(first_seen)).dt.days.to_numpy("float64") >= 400
+    hn = s6["hist_n"].to_numpy("float64")
+    H["hist_n"] = {"rows_under_60M": len(s6), "under_250": int((hn < 250).sum()), "under_250_though_the_stock_is_400_days_in_the_universe": int(((hn < 250) & old).sum()),
+                   "stocks_of_these": int(s6.loc[(hn < 250) & old, "stock"].nunique()), "of_them_with_two_or_more_price_series": int((s6.loc[(hn < 250) & old, "stock"].map(series) > 1).sum()),
+                   "stocks_with_two_or_more_series": int((series > 1).sum()), "stocks": int(len(series)), "missing": int(np.isnan(hn).sum()),
+                   "runner_c250_zero_on_these_rows": share(s6.loc[(hn < 250) & old, "runner_c250"] == 0), "runner_c250_zero_elsewhere": share(s6.loc[~((hn < 250) & old), "runner_c250"] == 0)}
+    # size: the input against the mark that decides the group
+    lm, mc = sp["lmcap"].to_numpy("float64"), sp["mcap"].to_numpy("float64")
+    ok = np.isfinite(lm) & (mc > 0)
+    with np.errstate(all="ignore"):
+        dd = lm - np.log(mc)
+        px = np.exp(sp["lpx"].to_numpy("float64")) / sp["close"].to_numpy("float64")
+        id3 = lm - sp["lpx"].to_numpy("float64") - sp["lshares"].to_numpy("float64")
+        to = sp["turnover"].to_numpy("float64") * np.exp(lm) / np.expm1(sp["lndv0"].to_numpy("float64"))
+    H["size"] = {"rows": int(len(sp)), "both_known": int(ok.sum()), "input_differs_from_the_mark_by_5_per_cent": int((ok & (np.abs(dd) > 0.05)).sum()), "by_a_factor_of_two": int((ok & (np.abs(dd) > 0.69)).sum()),
+                 "other_side_of_60M": int((ok & ((np.exp(lm) < 60e6) != (mc < 60e6))).sum()), "mark_known_input_missing": int(((mc > 0) & ~np.isfinite(lm)).sum()), "input_known_mark_missing": int((np.isfinite(lm) & ~(mc > 0)).sum()),
+                 "lpx_is_the_log_of_the_close": share(np.isclose(px[np.isfinite(px)], 1, atol=1e-3)), "lmcap_is_lpx_plus_lshares": share(np.abs(id3[np.isfinite(id3)]) < 1e-3),
+                 "turnover_is_dollars_over_value": share(np.isclose(to[np.isfinite(to)], 1, atol=2e-3)), "turnover_over_one": int((sp["turnover"] > 1).sum()), "turnover_max": float(sp["turnover"].max()),
+                 "zero20_and_trd20_are_one": share(np.isclose(20 * (1 - sp["zero20"].to_numpy("float64")), sp["trd20"].to_numpy("float64"), atol=1e-3)[np.isfinite(sp["trd20"].to_numpy("float64")) & (sp["hist_n"].to_numpy("float64") >= 20)])}
+    # the evening inputs by kind of day
+    half = pd.DatetimeIndex(["2024-07-03", "2024-11-29", "2024-12-24"])
+    dst = pd.DatetimeIndex(["2024-03-11", "2024-03-12", "2024-03-13", "2024-03-14", "2024-03-15", "2024-11-04", "2024-11-05", "2024-11-06", "2024-11-07", "2024-11-08", "2025-03-10", "2025-03-11", "2025-03-12", "2025-03-13", "2025-03-14"])
+    s6 = sp[sp["mcap"] < 60e6]
+    o = {}
+    for f in [x for x in ("eve_move", "eve_trades_rel", "eve_usd_rel", "touch_ago", "sparks10", "spark_ago", "gap", "relvol") if x in s6]:
+        k = s6[f].notna().groupby(s6["date"]).mean()
+        z = (s6[f] == 0).groupby(s6["date"]).mean()
+        o[f] = {"median_day_known": round(float(k.median()), 4), "lowest_day_known": round(float(k.min()), 4), "half_sessions_known": [round(float(v), 4) for v in k.reindex(half).to_numpy()],
+                "weeks_after_a_clock_change_known": round(float(k.reindex(dst).mean()), 4), "days_under_two_thirds_of_the_median": int((k < k.median() * 0.667).sum()), "first_15_sessions_known": [round(float(v), 3) for v in k.iloc[:15].to_numpy()],
+                "median_day_zero": round(float(z.median()), 4), "half_sessions_zero": [round(float(v), 4) for v in z.reindex(half).to_numpy()]}
+    H["by_kind_of_day"] = o
+    em = s6["eve_move"].to_numpy("float64")
+    H["eve_move"] = {"min": float(np.nanmin(em)), "max": float(np.nanmax(em)), "under_minus_half": int((em < -0.5).sum()), "over_plus_one": int((em > 1).sum()), "exactly_zero": share(em[np.isfinite(em)] == 0)}
+    for f in ("touch_ago", "spark_ago", "sparks10", "cooled"):
+        v = s6[f].to_numpy("float64")
+        H[f] = {"min": float(np.nanmin(v)), "max": float(np.nanmax(v)), "missing": share(~np.isfinite(v)), "values": {str(k): int(n) for k, n in zip(*np.unique(v[np.isfinite(v)], return_counts=True))}}
+    v = s6["sparks10"].to_numpy("float64"); a = s6["spark_ago"].to_numpy("float64")
+    H["sparks_agree"] = {"sparks_zero_and_an_age": int(((v == 0) & np.isfinite(a)).sum()), "sparks_and_no_age": int(((v > 0) & ~np.isfinite(a)).sum()), "touch_and_no_cooled": int((s6["touch_ago"].notna() & s6["cooled"].isna()).sum())}
+    # ties at the 30% and 15% lines
+    try:
+        P = read("v11r/stage1/prices_daily.parquet", ["sid", "date", "h", "c", "dv", "raw_c", "fac"], [("date", "<=", UNTIL), ("date", ">=", pd.Timestamp("2023-01-01"))])
+        P["date"] = day(P["date"])
+        P = P.sort_values(["sid", "date"])
+        g = P.groupby("sid", sort=False)
+        pc, pf = g["c"].shift(1).to_numpy("float64"), g["fac"].shift(1).to_numpy("float64")
+        h, f, dv = P["h"].to_numpy("float64"), P["fac"].to_numpy("float64"), P["dv"].to_numpy("float64")
+        lastf = g["fac"].transform("last").to_numpy("float64")
+        later = np.abs(lastf / f - 1) > 0.02
+        with np.errstate(all="ignore"):
+            x = h / pc
+            rh, rp = np.round(h * f, 4), np.round(pc * pf, 4)                         # the prices as traded
+        same = np.abs(f / pf - 1) < 1e-6
+        o = {"rows": int(len(P)), "rows_of_series_with_a_later_split": int(later.sum())}
+        for line in (1.30, 1.15):
+            near_ = np.isfinite(x) & (np.abs(x - line) < 2e-6) & (dv >= 50000)
+            exact = same & (np.abs(rh - np.round(line * rp, 6)) < 5e-7) & (dv >= 50000)
+            o[str(line)] = {"days_within_two_millionths": int(near_.sum()), "counted_as_reached": int((near_ & (x - 1 >= line - 1)).sum()), "counted_as_missed": int((near_ & ~(x - 1 >= line - 1)).sum()),
+                            "of_series_with_a_later_split": int((near_ & later).sum()), "exactly_on_the_line_as_traded": int(exact.sum()), "of_them_counted_as_missed": int((exact & ~(x - 1 >= line - 1)).sum()),
+                            "days_at_or_over_the_line": int((np.isfinite(x) & (x - 1 >= line - 1) & (dv >= 50000)).sum())}
+        H["ties_at_the_lines"] = o
+        del P
+    except Exception as e:
+        ERR["hyp_ties"] = repr(e)[:300]
+    # supply calendar: items without a time of publication
+    try:
+        sc = read("v11r/stage2/supply_calendar.parquet")
+        H["supply_calendar_columns"] = list(sc.columns)
+        ea = read("v11r/stage2/events.parquet", ["event_id", "available_at"]).groupby("event_id")["available_at"].min()
+        k = sc[sc["item"].isin(["shelf", "ATM program", "equity line"])]
+        pub = pd.to_datetime(k["event_id"].map(ea))
+        st = pd.to_datetime(k["start"])
+        H["supply_open"] = {"items": int(len(k)), "without_a_time_of_publication": int(pub.isna().sum()), "start_before_publication_day": int((st.dt.normalize() < pub.dt.normalize()).sum()),
+                            "start_over_30_days_before_publication": int(((pub - st).dt.days > 30).sum()), "kinds": {str(a): int(b) for a, b in k["item"].value_counts().items()}}
+    except Exception as e:
+        ERR["hyp_supply"] = repr(e)[:300]
+    # float against the shares there are
+    try:
+        F5 = read("v11c/stage5/scores_daily.parquet", ["stock_id", "date", "float", "float_basis"], [("date", "<=", UNTIL), ("date", ">=", FIRST)])
+        F5["date"], F5["stock"] = day(F5["date"]), F5["stock_id"].astype(str)
+        Us = read("v11r/stage1/universe_daily.parquet", ["stock_id", "date", "shares"], [("date", "<=", UNTIL), ("date", ">=", FIRST)])
+        Us["date"], Us["stock"] = day(Us["date"]), Us["stock_id"].astype(str)
+        j = F5.merge(Us.sort_values("shares").drop_duplicates(["stock", "date"], keep="last")[["stock", "date", "shares"]], on=["stock", "date"], how="left").merge(u, on=["stock", "date"], how="inner")
+        j = j[j["u60"]]
+        est = j["float_basis"].isin(["estimated", "cover-page estimate"]).to_numpy()
+        fl, sh = j["float"].to_numpy("float64"), j["shares"].to_numpy("float64")
+        j = j.sort_values(["stock", "date"])
+        with np.errstate(all="ignore"):
+            st = np.abs(np.log(j["float"] / j.groupby("stock")["float"].shift(1)).to_numpy("float64"))
+        H["float"] = {"rows_under_60M": int(len(j)), "basis": {str(a): int(b) for a, b in j["float_basis"].astype(str).value_counts().items()}, "estimated_known": int((est & np.isfinite(fl)).sum()),
+                      "float_over_shares_by_2_per_cent": int((est & (fl > 1.02 * sh)).sum()), "float_over_twice_the_shares": int((est & (fl > 2 * sh)).sum()), "float_under_a_hundredth_of_the_shares": int((est & (fl < 0.01 * sh)).sum()),
+                      "float_equal_to_shares": int((est & np.isclose(fl, sh, rtol=1e-6)).sum()), "not_positive": int((est & ~(fl > 0)).sum()), "days_it_changes": share(st[np.isfinite(st)] > 1e-9),
+                      "days_it_jumps_by_a_factor_of_two": int((st > 0.69).sum())}
+        del F5, Us, j
+    except Exception as e:
+        ERR["hyp_float"] = repr(e)[:300]
+    RES["hyp"] = H
+
+
+# ------------------------------------------------------------------ a sample made again
+def series_of(P, sid, until):
+    d = P[(P["sid"] == sid) & (P["date"] <= until)].sort_values("date").drop_duplicates("date", keep="last")
+    return {k: d[k].to_numpy("float64") for k in ("o", "h", "l", "c", "v", "n", "dv", "raw_c", "fac")} | {"date": d["date"].to_numpy()}
+
+
+def forty(b, i, uni):
+    """amendment 72's 40 inputs at row i of one price series, by the register's words, in plain loops"""
+    o, h, l, c, v, dv, n = (b[k] for k in ("o", "h", "l", "c", "v", "dv", "n"))
+    nan, out = float("nan"), {}
+    pc = lambda j: c[j - 1] if j >= 1 else nan
+    run = lambda j, line: j >= 1 and (h[j] / c[j - 1] - 1 >= line) and dv[j] >= 50000
+    for w in (20, 60, 250):
+        out["runner_c%d" % w] = float(sum(run(j, 0.3) for j in range(max(i - w + 1, 0), i + 1)))
+    out["big_c20"] = float(sum(run(j, 0.15) for j in range(max(i - 19, 0), i + 1)))
+    last = next((j for j in range(i, -1, -1) if run(j, 0.3)), None)
+    out["sess_since_run"] = 250.0 if last is None else float(min(i - last, 250))
+    out["fade_run"] = nan if last is None else c[last] / h[last]
+
+    def before(x, w, f, need):
+        a = x[max(i - w, 0):i]
+        a = a[np.isfinite(a)]
+        return f(a) if len(a) >= need else nan
+    rng = np.full(len(c), nan)
+    rng[1:] = (h[1:] - l[1:]) / c[:-1]
+    ret = np.full(len(c), nan)
+    ret[1:] = c[1:] / c[:-1] - 1
+    vm, dm, rm = before(v, 20, np.median, 5), before(dv, 20, np.median, 5), before(rng, 250, np.mean, 20)
+    out["relvol"] = v[i] / vm if vm else nan
+    out["relDV"] = dv[i] / dm if dm else nan
+    out["rng_z"] = rng[i] / rm if rm else nan
+    out["own_rng250"] = rm
+    out["gap"], out["ret1"], out["rng"] = o[i] / pc(i) - 1, ret[i], rng[i]
+    out["cpos"] = (c[i] - l[i]) / (h[i] - l[i]) if h[i] != l[i] else nan
+    out["up3"] = float(sum(ret[j] > 0 for j in range(i - 2, i + 1))) if i >= 2 else nan
+    a = ret[i - 4:i + 1] if i >= 4 else np.array([nan])
+    out["max_ret5"] = float(a.max()) if np.isfinite(a).all() else nan
+
+    def here(x, w, f, need):
+        a = x[max(i - w + 1, 0):i + 1]
+        a = a[np.isfinite(a)]
+        return f(a) if len(a) >= need else nan
+    for name, x in (("v5_50", v), ("rng5_50", rng), ("dv_5_50", dv)):
+        den = here(x, 50, np.mean, 20)
+        out[name] = here(x, 5, np.mean, 3) / den if den and np.isfinite(den) else nan
+    hi, lo = here(h, 20, np.max, 5), here(l, 20, np.min, 5)
+    out["near_hi20"] = c[i] / hi
+    out["pos_rng20"] = (c[i] - lo) / (hi - lo) if hi != lo else nan
+    out["hl_up5"] = float(sum(j >= 1 and l[j] > l[j - 1] for j in range(i - 4, i + 1))) if i >= 4 else nan
+    out["dn_streak"] = float(sum(j >= 1 and c[j] < c[j - 1] for j in range(i - 4, i + 1))) if i >= 4 else nan
+    for k in (5, 10, 20, 60):
+        out["ret%d" % k] = c[i] / c[i - k] - 1 if i >= k else nan
+    tr = ((n > 0) & (v > 0)).astype(float)
+    out["zero20"] = 1 - here(tr, 20, np.mean, 5)
+    out["trd20"] = here(tr, 20, np.sum, 5)
+    out["vol20d"] = here(ret, 20, lambda a: np.std(a, ddof=1), 10)
+    out["off_high"] = c[i] / here(h, 252, np.max, 20)
+    out["lndv0"] = np.log1p(dv[i])
+    out["hist_n"] = float(min(tr[:i + 1].sum(), 250))
+    px, dv20, sh, mc = (uni.get(k, nan) for k in ("close", "dv20", "shares", "mcap"))
+    own = here(dv, 20, np.mean, 10)
+    d20 = dv20 if np.isfinite(dv20) else own
+    out["lpx"] = np.log(max(px, 1e-4)) if np.isfinite(px) else nan
+    out["ldv20"] = np.log1p(d20)
+    out["lmcap"] = np.log(mc) if mc > 0 else nan
+    out["mcap_known"] = float(np.isfinite(mc))
+    out["lshares"] = np.log(sh) if sh > 0 else nan
+    out["turnover"] = dv[i] / mc if mc > 0 else nan
+    out["sub10c"] = float(px < 0.10) if np.isfinite(px) else 0.0
+    return out
+
+
+def card_bars(b, i, month, shares):
+    """the night card's bar features at the traded bar i of a series of TRADED bars, by the register's words"""
+    h, l, c, w, rc = (b[k] for k in ("h", "l", "c", "v", "raw_c"))
+    nan, out = float("nan"), {}
+    if i >= 19:
+        k = 0
+        for j in range(i - 9, i + 1):
+            low = l[j - 10:j].min()
+            k += (l[j] < low) and (c[j] >= low)
+        out["xg_failed_lows10"] = float(k)
+        r = (h - l) / c
+        out["xg_range_squeeze"] = r[i - 4:i + 1].mean() / r[i - 19:i + 1].mean() if r[i - 19:i + 1].mean() > 0 else nan
+    if i >= 10:
+        s = np.abs(np.diff(c[i - 10:i + 1])).sum()
+        out["stair10"] = (c[i] - c[i - 10]) / s if s > 0 else 0.0
+    if i >= 20:
+        s = np.abs(np.diff(c[i - 20:i + 1])).sum()
+        out["stair20"] = (c[i] - c[i - 20]) / s if s > 0 else 0.0
+        out["ssr_days20"] = float(sum(l[j] <= 0.9 * c[j - 1] * (1 + 1e-6) for j in range(i - 19, i + 1)))
+    if i >= 60:
+        s = np.abs(np.diff(c[i - 60:i + 1])).sum()
+        out["stair60"] = (c[i] - c[i - 60]) / s if s > 0 else 0.0
+    if i >= 62:
+        out["xg_volume_climax"] = max(w[j] / w[j - 60:j].max() for j in range(i - 2, i + 1))
+    if i >= 2:
+        out["xg_weak_close3"] = float(np.mean([(h[j] - c[j]) / (h[j] - l[j]) if h[j] > l[j] else 0.5 for j in range(i - 2, i + 1)]))
+    if i >= 1:
+        out["ssr_active"] = float(l[i] <= 0.9 * c[i - 1] * (1 + 1e-6))
+    r = round(rc[i], 4)
+    out["band_tier"] = 1.0 if r > 3 else (2.0 if r >= 0.75 else 3.0)
+    out["band_width"] = 0.10 if r > 3 else (0.20 if r >= 0.75 else min(0.15 / r, 0.75))
+    out["ten_cent"] = float(r <= 0.10)
+    out["short_margin"] = max(2.5 / r, 1.0) if r < 5 else max(5.0 / r, 0.30)
+    out["tax_window"] = 1.0 if month >= 11 else (2.0 if month == 1 else 0.0)
+    d = c * w
+    if i >= 59:
+        out["dollar_trend"] = np.median(d[i - 9:i + 1]) / np.median(d[i - 59:i + 1])
+    if i >= 24:
+        burst = max(w[j] / w[j - 20:j].mean() for j in range(i - 4, i + 1))
+        out["volume_burst"] = float(burst >= 5 and c[i] / c[i - 5] - 1 >= 0.30 - 1e-6)
+    if shares and shares > 0 and i >= 4:
+        out["turn5_shares"] = w[i - 4:i + 1].sum() * (c[i] / rc[i]) / shares
+        if i >= 19:
+            out["turn20_shares"] = w[i - 19:i + 1].sum() * (c[i] / rc[i]) / shares
+    yr = pd.DatetimeIndex(b["date"]).year.to_numpy()
+    y = pd.Timestamp(b["date"][i]).year - (month == 1)
+    k = (yr == y) & (np.arange(len(c)) <= i)
+    if k.sum() >= 20:
+        out["tax_gap"] = c[i] / ((c[k] * w[k]).sum() / w[k].sum()) - 1
+    return out
+
+
+def pool_grid(b, cal, t):
+    """the night pool's price features at session t on the session grid (a session without a trade is a hole), by the register's words"""
+    ix = np.searchsorted(cal, b["date"])
+    C, Hh, L, R = (np.full(len(cal), np.nan) for _ in range(4))
+    C[ix], Hh[ix], L[ix], R[ix] = b["c"], b["h"], b["l"], b["raw_c"]
+    nan, out = float("nan"), {}
+    if not np.isfinite(C[t]):
+        return out
+    for k in (5, 20, 60):
+        out["ret%d" % k] = C[t] / C[t - k] - 1 if t >= k else nan
+    ret = np.full(len(cal), nan)
+    ret[1:] = C[1:] / C[:-1] - 1
+    a = ret[t - 19:t + 1]
+    out["vol20"] = float(np.std(a, ddof=1)) if t >= 20 and np.isfinite(a).all() else nan
+    up = np.full(len(cal), nan)
+    up[1:] = Hh[1:] / C[:-1] - 1
+    a = up[max(t - 59, 0):t + 1]
+    out["maxup60"] = float(np.nanmax(a)) if np.isfinite(a).sum() >= 20 else nan
+    a = Hh[max(t - 249, 0):t + 1]
+    out["off_high"] = C[t] / np.nanmax(a) - 1 if np.isfinite(a).sum() >= 20 else nan
+    hh, ll = Hh[max(t - 251, 0):t + 1], L[max(t - 251, 0):t + 1]
+    if np.isfinite(hh).sum() >= 20:
+        out["pos52"] = (C[t] - np.nanmin(ll)) / (np.nanmax(hh) - np.nanmin(ll)) if np.nanmax(hh) > np.nanmin(ll) else nan
+    a = C[t - 49:t + 1]
+    out["d_sma50"] = C[t] / a.mean() - 1 if t >= 49 and np.isfinite(a).all() else nan
+    out["lpx"] = np.log(max(R[t], 0.01))
+    first = ix[0]
+    if t - first + 1 >= 20:
+        out["n30_250"] = float(np.nansum((up[max(t - 249, 0):t + 1] + 1) >= 1.30))
+    return out
+
+
+def part_rebuild():
+    sp, sf = spine()
+    S = split_table()
+    U = read("v11r/stage1/universe_daily.parquet", ["stock_id", "sid", "date", "close", "dv20", "shares", "mcap", "sec_type", "is_dup", "spac_shell"], [("date", "<=", UNTIL), ("date", ">=", pd.Timestamp("2023-06-01"))])
+    U["date"], U["stock"] = day(U["date"]), U["stock_id"].astype(str)
+    pool = sp[(sp["mcap"] < 60e6) & (sp["date"] >= pd.Timestamp("2024-02-01")) & (sp["date"] <= LAST)]
+    a = pool.sample(n=300, random_state=SEED)
+    sids_split = set(S.loc[S["eff"] >= pd.Timestamp("2024-01-01"), "sid"].astype(str))
+    b_ = pool[pool["sid"].astype(str).isin(sids_split)]
+    ev = S.assign(sid=S["sid"].astype(str))[["sid", "eff"]].sort_values("eff")
+    x = pd.merge_asof(b_[["sid", "date"]].assign(sid=b_["sid"].astype(str)).reset_index().sort_values("date"), ev, left_on="date", right_on="eff", by="sid", direction="nearest", tolerance=pd.Timedelta(days=30)).set_index("index")
+    near = b_.loc[x.index[x["eff"].notna()]]
+    near = near.sample(n=min(120, len(near)), random_state=SEED)
+    sam = pd.concat([a.assign(group="random"), near.assign(group="near a split")]).drop_duplicates(["stock", "date"]).reset_index(drop=True)
+    # the series the stock stood under that evening, by the universe file (of two lines the last)
+    Uc = U[(U["sec_type"] == "common") & ~U["is_dup"].fillna(False).astype(bool) & ~U["spac_shell"].fillna(False).astype(bool)]
+    line = Uc.drop_duplicates(["stock", "date"], keep="last").set_index(["stock", "date"])
+    k = pd.MultiIndex.from_frame(sam[["stock", "date"]])
+    sam["sid_u"] = line["sid"].reindex(k).to_numpy()
+    sam["sid_same"] = sam["sid_u"].astype(str) == sam["sid"].astype(str)
+    use = sam["sid_u"].where(sam["sid_u"].notna(), sam["sid"])
+    sam["sid_use"] = use
+    P = read("v11r/stage1/prices_daily.parquet", ["sid", "date", "o", "h", "l", "c", "v", "n", "dv", "raw_c", "fac"], [("sid", "in", sorted(set(use.dropna())))])
+    P["date"] = day(P["date"])
+    P = P[P["date"] <= UNTIL]
+    calP = read("v11r/stage1/prices_daily.parquet", ["date", "n", "v"], [("date", ">=", pd.Timestamp("2022-01-01")), ("date", "<=", UNTIL)])
+    calP["date"] = day(calP["date"])
+    cnt = calP.loc[(calP["n"] > 0) & (calP["v"] > 0), "date"].value_counts()
+    cal = np.sort(cnt.index[cnt >= 0.2 * cnt.median()].to_numpy())
+    del calP
+    try:
+        U11 = read("v11/stage1/universe_daily.parquet", ["stock_id", "sid", "date", "close", "dv20", "shares", "mcap"], [("date", "<=", UNTIL), ("date", ">=", pd.Timestamp("2023-12-01")), ("sid", "in", sorted(set(use.dropna())))])
+        U11["date"] = day(U11["date"])
+        l11 = U11.drop_duplicates(["sid", "date"], keep="last").set_index(["sid", "date"])
+    except Exception as e:
+        ERR["rebuild_v11"] = repr(e)[:200]
+        l11 = None
+    lr = Uc.drop_duplicates(["sid", "date"], keep="last").set_index(["sid", "date"])
+    c, cf = card()
+    ck = c.set_index(["stock", "date"])
+    w, wf = wave()
+    wk = w.set_index(["stock", "date"])
+    made = []
+    for r in sam.itertuples():
+        sid, t = r.sid_use, pd.Timestamp(r.date)
+        b = series_of(P, sid, t)
+        if not len(b["c"]) or pd.Timestamp(b["date"][-1]) != t:
+            made.append({"row": r.Index, "why": "no price row that evening"})
+            continue
+        i = len(b["c"]) - 1
+        g = lambda L_: {} if L_ is None or (sid, t) not in L_.index else {k_: float(L_.loc[(sid, t), k_]) for k_ in ("close", "dv20", "shares", "mcap")}
+        u_r, u_11 = g(lr), g(l11)
+        f_r = forty(b, i, u_r)
+        f_11 = forty(b, i, u_11) if u_11 else {}
+        tr = (b["n"] > 0) & (b["v"] > 0)
+        bt = {k_: v_[tr] for k_, v_ in b.items()}
+        o = {"row": r.Index, "group": r.group, "same_series": bool(r.sid_same), "A": f_r, "A_v11": {k_: f_11.get(k_) for k_ in ("lpx", "ldv20", "lmcap", "mcap_known", "lshares", "turnover", "sub10c")} if f_11 else {}}
+        if tr[-1] and tr.sum():
+            o["C"] = card_bars(bt, int(tr.sum()) - 1, t.month, u_r.get("shares"))
+            o["C"].update({"t_" + k_: f_r[k_] for k_ in ("runner_c20", "runner_c60", "runner_c250", "big_c20", "sess_since_run", "fade_run", "relvol", "relDV", "rng_z", "own_rng250", "gap", "cpos", "ret1", "up3", "rng")})
+            o["C"]["t_ret1_pos_run"] = f_r["max_ret5"]
+            ti = int(np.searchsorted(cal, np.datetime64(t)))
+            if ti < len(cal) and cal[ti] == np.datetime64(t) and np.isin(bt["date"], cal).all():
+                o["C"].update(pool_grid(bt, cal, ti))
+        o["W"] = {"pt_sub_dollar": float(r.close < 1) if r.close > 0 else None, "pt_tiny_value": float(r.mcap < 1e7), "ssr_tomorrow": o.get("C", {}).get("ssr_active")}
+        made.append(o)
+    # compare
+    res, rows = {}, []
+    stored = {"A": sam, "C": None, "W": None}
+    for o in made:
+        if "A" not in o:
+            continue
+        r = sam.loc[o["row"]]
+        key = (r["stock"], r["date"])
+        for tab, src_, names in (("A", r, sf), ("A_v11", r, sf), ("C", ck.loc[key] if key in ck.index else None, cf), ("W", wk.loc[key] if key in wk.index else None, wf)):
+            if src_ is None:
+                continue
+            for f, mine in o.get(tab, {}).items():
+                if f not in names or mine is None:
+                    continue
+                st = float(src_[f])
+                e = res.setdefault(tab + "." + f, {"rows": 0, "both_known": 0, "equal": 0, "differ": 0, "stored_only": 0, "mine_only": 0, "both_missing": 0, "differ_near_a_split": 0, "differ_other_series": 0, "largest": 0.0, "examples": []})
+                e["rows"] += 1
+                a_, b__ = np.isfinite(st), np.isfinite(mine)
+                if a_ and b__:
+                    e["both_known"] += 1
+                    same = abs(st - mine) <= 2e-4 * max(1.0, abs(st))
+                    e["equal" if same else "differ"] += 1
+                    if not same:
+                        e["differ_near_a_split"] += o["group"] == "near a split"
+                        e["differ_other_series"] += not o["same_series"]
+                        e["largest"] = max(e["largest"], abs(st - mine))
+                        if len(e["examples"]) < 6:
+                            e["examples"].append([st, float(mine), o["group"], bool(o["same_series"])])
+                elif a_:
+                    e["stored_only"] += 1
+                elif b__:
+                    e["mine_only"] += 1
+                else:
+                    e["both_missing"] += 1
+    RES["rebuild"] = {"sample": {"rows": len(sam), "random": int((sam["group"] == "random").sum()), "near_a_split": int((sam["group"] == "near a split").sum()), "other_series_than_the_spine_names": int((~sam["sid_same"]).sum()),
+                                 "no_price_row": int(sum("A" not in o for o in made))}, "features": res}
+
+
+PARTS = {"src": part_src, "fp": part_fp, "pairs": part_pairs, "hyp": part_hyp, "rebuild": part_rebuild}
+
+
+def store(tag):
+    """one commit; none at night; waits out the hours kept for the live jobs"""
+    while TOKEN:
+        now = dt.datetime.now(dt.timezone.utc)
+        m = now.hour * 60 + now.minute
+        if m >= 1410 or m < 450:
+            print("NIGHT no commit", flush=True)
+            return False
+        if 810 <= m < 932:
+            time.sleep(60)
+            continue
+        break
+    d = os.environ.get("DET_OUT", "/tmp/out")
+    os.makedirs(d, exist_ok=True)
+    for k, v in RES.items():
+        json.dump(v, open(os.path.join(d, "%s.json" % k), "w"), indent=1, default=str)
+    json.dump(ERR, open(os.path.join(d, "errors_%s.json" % tag), "w"), indent=1)
+    if not TOKEN:
+        return True
+    from huggingface_hub import HfApi
+    HfApi(token=TOKEN).upload_folder(folder_path=d, path_in_repo=OUT, repo_id=REPO, repo_type="dataset", commit_message="feature_audit_v1: %s (inputs only)" % tag)
+    return True
+
+
+if __name__ == "__main__":
+    want = sys.argv[1].split(",") if len(sys.argv) > 1 else list(PARTS)
+    for p in want:
+        try:
+            PARTS[p]()
+            print("COUNT part %s done" % p, flush=True)
+        except Exception as e:
+            ERR[p] = traceback.format_exc()[-1500:]
+            print("COUNT part %s failed: %s at line %d" % (p, type(e).__name__, traceback.extract_tb(e.__traceback__)[-1].lineno), flush=True)
+    ok = store("_".join(want))
+    print("STORED %d files, %d errors" % (len(RES), len(ERR)) if ok else "NOT STORED", flush=True)

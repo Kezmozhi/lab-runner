@@ -611,4 +611,160 @@ def part_exam():
     RES["digest_exam"] = L
 
 
-PARTS = {"rules": part_rules, "rebuildc": part_rebuildc, "bars": part_bars, "live": part_live, "exam": part_exam}
+def odd_mask(day_id, h, usd, fallback):
+    """the lab's odd print by its words: the day's highest bar, alone (1.2 times the next highest of the day, or the day's close when it is the only bar) and with under $2,500; taken out and looked again, three times"""
+    odd = np.zeros(len(h), bool)
+    order = np.argsort(day_id, kind="stable")
+    cut = np.flatnonzero(np.r_[True, day_id[order][1:] != day_id[order][:-1], True])
+    for a_, b_ in zip(cut[:-1], cut[1:]):
+        ix = order[a_:b_]
+        for _ in range(3):
+            live = ix[~odd[ix]]
+            if not len(live):
+                break
+            top = live[np.argmax(h[live])]
+            rest = live[live != top]
+            second = h[rest].max() if len(rest) else fallback[top]
+            if usd[top] < 2500 and np.isfinite(second) and h[top] >= 1.2 * second * (1 - 1e-12):
+                odd[top] = True
+            else:
+                break
+    return odd
+
+
+def part_touch():
+    """touch_ago and cooled of the new model, like for like. A touch belongs to a ROW: a Night row (price = the 16:00 close, window = the five sessions after) or a Day row (price = the last print before 9:25,
+    window = that day and four more). It is complete with the bar in which a high has stood 30% over the row's price and $10,000 have traded in bars whose mean price stood there. touch_ago at the evening of
+    session n = n + 1 less the session of the newest completion up to 20:40; over 20: none"""
+    X = {}
+    sp, sf = R.spine()
+    cal = np.sort(sp["date"].unique())
+    pos = pd.Series(np.arange(len(cal)), index=cal)
+    sp["t"] = sp["date"].map(pos).to_numpy()
+    names = pd.Index(sp["stock"].unique())
+    s_i = names.get_indexer(sp["stock"])
+    n_c = len(cal)
+    has = np.zeros((len(names), n_c + 2), bool)
+    has[s_i, sp["t"].to_numpy()] = True
+    # ---- cooled, on every row, from the stored touch age and the stored table of sparks
+    K = read("feature_gate_v1/sparks.parquet")
+    K["stock"], K["date"] = K["stock"].astype(str), day(K["date"])
+    K = K[K["date"] <= UNTIL]
+    spark = np.zeros((len(names), n_c + 2), bool)
+    ks, kt = names.get_indexer(K["stock"]), K["date"].map(pos).to_numpy("float64")
+    ok = (ks >= 0) & np.isfinite(kt)
+    spark[ks[ok], kt[ok].astype(int)] = True
+    rowb = np.concatenate([np.zeros((len(names), 1), bool), has[:, :-1]], 1)                # a Night row the evening before session x
+    quiet = rowb & ~spark
+    row5 = np.concatenate([np.zeros((len(names), 5), bool), has[:, :-5]], 1)                # a row whose window ends with session x
+    out = {}
+    ta, co, t = sp["touch_ago"].to_numpy("float64"), sp["cooled"].to_numpy("float64"), sp["t"].to_numpy()
+    k = np.isfinite(ta)
+    for name, Qm in (("a quiet session between", quiet), ("a quiet session between, its five-session window ended", quiet & row5)):
+        cs = np.concatenate([np.zeros((len(names), 1), int), np.cumsum(Qm, 1)], 1)           # cs[s, c] = quiet sessions before session c
+        p = (t + 1 - np.nan_to_num(ta, nan=1)).astype(int)                                  # the session of the touch
+        mine = (cs[s_i, t + 1] - cs[s_i, np.minimum(p + 1, t + 1)]) > 0
+        out[name] = {"rows_with_a_touch_age": int(k.sum()), "equal": int((k & (mine == (co == 1))).sum()), "stored_cooled_mine_not": int((k & (co == 1) & ~mine).sum()), "mine_cooled_stored_not": int((k & (co == 0) & mine).sum())}
+    X["cooled_from_stored_parts"] = out
+    X["cooled_form"] = {"touch_today_and_cooled": int(((ta == 1) & (co == 1)).sum()), "touch_today": int((ta == 1).sum()), "cooled_share_by_age": {str(int(a_)): round(float(co[ta == a_].mean()), 4) for a_ in range(1, 21) if (ta == a_).any()}}
+    # ---- touch_ago from the raw five-minute bars
+    months = ("2025-02", "2025-03")
+    b = pd.concat([bars_month(m) for m in months], ignore_index=True)
+    b = b[(b["v"] > 0) & (b["minute"] >= 240) & (b["minute"] < 1200)]
+    b["t"] = b["date"].map(pos).to_numpy("float64")
+    b = b[b["t"].notna()]
+    b["t"] = b["t"].astype(int)
+    first_t, last_t = int(b["t"].min()), int(b["t"].max())
+    S = R.split_table()
+    own = sp.drop_duplicates("stock").set_index("stock")["sid"].astype(str)
+    hot = set(S.loc[(S["eff"] >= pd.Timestamp("2025-01-15")) & (S["eff"] <= pd.Timestamp("2025-04-10")), "sid"].astype(str))
+    closes = np.full((len(names), n_c + 2), np.nan)
+    closes[s_i, sp["t"].to_numpy()] = sp["close"].to_numpy("float64")
+    HALFD = set()
+    b = b.sort_values(["stock", "ts"]).reset_index(drop=True)
+    b["usd"] = b["v"] * b["vw"]
+    nights = np.arange(first_t + 26, last_t + 1)
+    res = {v: {"rows": 0, "both_equal": 0, "both_differ": 0, "stored_only": 0, "mine_only": 0, "neither": 0, "difference": {}} for v in ("night_and_day_rows", "night_rows_only", "no_dollar_rule", "no_odd_print_rule")}
+    skipped, done = 0, 0
+    tmin = (b["ts"].to_numpy("datetime64[m]") - np.datetime64("2024-01-01T00:00", "m")).astype("int64")
+    T0 = ((cal.astype("datetime64[m]") - np.datetime64("2024-01-01T00:00", "m")).astype("int64"))
+    grp = b.groupby("stock", sort=False).indices
+    u6 = np.zeros((len(names), n_c + 2), bool)
+    u6[s_i, sp["t"].to_numpy()] = (sp["mcap"] < 60e6).to_numpy()
+    stored = np.full((len(names), n_c + 2), np.nan)
+    stored[s_i, sp["t"].to_numpy()] = ta
+    hc_all, vw_all, usd_all, c_all, ses_all, min_all = (np.rint(b["h"].to_numpy("float64") * 1e4), np.rint(b["vw"].to_numpy("float64") * 1e4), b["usd"].to_numpy("float64"), b["c"].to_numpy("float64"), b["t"].to_numpy(), b["minute"].to_numpy())
+    for stock, ix in grp.items():
+        si = names.get_indexer([stock])[0]
+        if si < 0 or not u6[si, nights].any():
+            continue
+        if own.get(stock) in hot:
+            skipped += 1
+            continue
+        done += 1
+        h, vw, usd, c, ses, mi, tm = hc_all[ix], vw_all[ix], usd_all[ix], c_all[ix], ses_all[ix], min_all[ix], tmin[ix]
+        fb = closes[si, ses]
+        with np.errstate(all="ignore"):
+            reg = (mi >= 570) & (mi < 960)
+            lastreg = pd.Series(np.where(reg, c, np.nan)).groupby(ses).transform("last").to_numpy()
+            other = np.abs(np.log(lastreg / fb)) > np.log(1.5)
+        odd = odd_mask(ses, h / 1e4, usd, np.where(np.isfinite(fb), fb, c))
+        known = {v: [] for v in res}
+        for j in range(first_t, last_t + 1):
+            for kind in ("night", "day"):
+                if kind == "night":
+                    if not has[si, j] or not closes[si, j] > 0:
+                        continue
+                    price, w = closes[si, j], (ses >= j + 1) & (ses <= j + 5)
+                else:
+                    if j < 1 or not has[si, j - 1]:
+                        continue
+                    e = (ses == j) & (mi < 565) & ~odd & ~other
+                    price = c[e][-1] if e.any() else closes[si, j - 1]
+                    if not price > 0:
+                        continue
+                    w = (ses >= j) & (ses <= j + 4) & ~((ses == j) & (mi < 565))
+                line = np.round(np.rint(price * 1e4) * 130, 6)
+                for v in res:
+                    if v == "night_rows_only" and kind == "day":
+                        continue
+                    g = w & ~other & (~odd if v != "no_odd_print_rule" else True)
+                    top = 100 * h[g] >= line
+                    if not top.any():
+                        continue
+                    money = np.cumsum(np.where(100 * vw[g] >= line, usd[g], 0.0))
+                    sure = np.maximum.accumulate(top) & ((money >= 10000) if v != "no_dollar_rule" else True)
+                    if sure.any():
+                        known[v].append(tm[g][sure.argmax()] + 5)
+        for v in res:
+            kt_ = np.sort(np.array(known[v], "int64"))
+            for n_ in nights:
+                if not u6[si, n_]:
+                    continue
+                cutm = T0[n_] + 20 * 60 + 40
+                i = np.searchsorted(kt_, cutm, "right") - 1
+                mine = np.nan
+                if i >= 0:
+                    ago = n_ + 1 - (np.searchsorted(T0, kt_[i], "right") - 1)
+                    mine = float(ago) if ago <= 20 else np.nan
+                st = stored[si, n_]
+                e = res[v]
+                e["rows"] += 1
+                if np.isfinite(st) and np.isfinite(mine):
+                    if st == mine:
+                        e["both_equal"] += 1
+                    else:
+                        e["both_differ"] += 1
+                        d = str(int(mine - st))
+                        e["difference"][d] = e["difference"].get(d, 0) + 1
+                elif np.isfinite(st):
+                    e["stored_only"] += 1
+                elif np.isfinite(mine):
+                    e["mine_only"] += 1
+                else:
+                    e["neither"] += 1
+    X["touch_ago_from_raw_bars"] = {"evenings": [str(pd.Timestamp(cal[nights[0]]).date()), str(pd.Timestamp(cal[nights[-1]]).date()), int(len(nights))], "stocks": done, "stocks_left_out_for_a_split_nearby": skipped, "readings": res}
+    RES["touch"] = X
+
+
+PARTS = {"touch": part_touch, "rules": part_rules, "rebuildc": part_rebuildc, "bars": part_bars, "live": part_live, "exam": part_exam}

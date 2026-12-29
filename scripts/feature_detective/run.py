@@ -786,7 +786,124 @@ def part_digest():
         ERR["digest_rebuild"] = repr(e)[:200]
 
 
-PARTS = {"src": part_src, "fp": part_fp, "pairs": part_pairs, "hyp": part_hyp, "rebuild": part_rebuild, "digest": part_digest}
+def part_extra():
+    """second look at what the fingerprints showed as odd (inputs only)"""
+    X = {}
+    sp, sf = spine()
+    s6 = sp[sp["mcap"] < 60e6].reset_index(drop=True)
+    S = split_table()
+    S["sid"] = S["sid"].astype(str)
+    ev = S[["sid", "eff"]].sort_values("eff")
+    r = s6[["sid", "date"]].assign(sid=s6["sid"].astype(str)).reset_index().sort_values("date")
+    n_ = pd.merge_asof(r, ev, left_on="date", right_on="eff", by="sid", direction="nearest", tolerance=pd.Timedelta(days=7)).set_index("index").sort_index()
+    near = n_["eff"].notna().to_numpy()
+    o = {"rows_under_60M": int(len(s6)), "rows_within_7_days_of_a_split_of_the_series": int(near.sum())}
+    for f, line in (("ret1", 3.0), ("gap", 3.0), ("rng", 5.0), ("ret5", 10.0), ("ret20", 20.0), ("relvol", 1000.0), ("turnover", 10.0), ("rng_z", 100.0), ("eve_move", 1.0)):
+        v = s6[f].to_numpy("float64")
+        m = v > line
+        o[f] = {"line": line, "rows_over": int(m.sum()), "stocks": int(s6.loc[m, "stock"].nunique()), "of_them_near_a_split": int((m & near).sum()), "months": {str(k): int(n) for k, n in pd.Series(pd.DatetimeIndex(s6.loc[m, "date"]).to_period("M").astype(str)).value_counts().sort_index().items()} if m.sum() < 400 else "many"}
+    for f, line in (("ret1", -0.8), ("ret5", -0.9), ("eve_move", -0.5), ("pos_rng20", -1e-6)):
+        v = s6[f].to_numpy("float64")
+        m = v < line
+        o[f + "_low"] = {"line": line, "rows_under": int(m.sum()), "stocks": int(s6.loc[m, "stock"].nunique()), "of_them_near_a_split": int((m & near).sum())}
+    ls, lm = s6["lshares"].to_numpy("float64"), s6["lmcap"].to_numpy("float64")
+    o["size_tails"] = {"shares_under_100_thousand": int((ls < np.log(1e5)).sum()), "stocks": int(s6.loc[ls < np.log(1e5), "stock"].nunique()), "value_under_300_thousand_dollars": int((lm < np.log(3e5)).sum()),
+                       "stocks_value": int(s6.loc[lm < np.log(3e5), "stock"].nunique()), "turnover_over_1": int((s6["turnover"] > 1).sum()), "turnover_over_10": int((s6["turnover"] > 10).sum())}
+    X["extremes_of_the_45"] = o
+    # the two universe files against each other
+    try:
+        cols = ["stock_id", "sid", "date", "shares", "mcap", "close", "shares_src", "shares_age"]
+        a = read("v11r/stage1/universe_daily.parquet", cols, [("date", ">=", FIRST), ("date", "<=", UNTIL)])
+        b = read("v11/stage1/universe_daily.parquet", cols, [("date", ">=", FIRST), ("date", "<=", UNTIL)])
+        for d in (a, b):
+            d["date"], d["sid"] = day(d["date"]), d["sid"].astype(str)
+        a, b = a.drop_duplicates(["sid", "date"], keep="last"), b.drop_duplicates(["sid", "date"], keep="last")
+        j = s6[["stock", "sid", "date", "turnover", "lshares"]].assign(sid=s6["sid"].astype(str)).merge(a[["sid", "date", "shares", "mcap", "shares_src", "shares_age"]], on=["sid", "date"], how="left").merge(
+            b[["sid", "date", "shares", "mcap", "shares_src", "shares_age"]], on=["sid", "date"], how="left", suffixes=("_r", "_old"))
+        with np.errstate(all="ignore"):
+            d = np.log(j["shares_old"] / j["shares_r"]).to_numpy("float64")
+            used = j["lshares"].to_numpy("float64") - np.log(j["shares_old"].to_numpy("float64"))
+        ok = np.isfinite(d)
+        mth = pd.DatetimeIndex(j["date"]).to_period("M").astype(str).to_numpy()
+        X["two_universe_files"] = {"rows": int(len(j)), "both_counts": int(ok.sum()), "only_the_old": int((j["shares_old"].notna() & j["shares_r"].isna()).sum()), "only_the_new": int((j["shares_old"].isna() & j["shares_r"].notna()).sum()),
+                                   "differ_by_5_per_cent": int((ok & (np.abs(d) > 0.05)).sum()), "by_a_factor_of_two": int((ok & (np.abs(d) > 0.69)).sum()), "by_a_factor_of_ten": int((ok & (np.abs(d) > 2.3)).sum()),
+                                   "stocks_5_per_cent": int(j.loc[ok & (np.abs(d) > 0.05), "stock"].nunique()), "near_a_split": int((ok & (np.abs(d) > 0.05) & near).sum()), "old_is_larger": int((ok & (d > 0.05)).sum()),
+                                   "input_is_the_old_count": share(np.abs(used[np.isfinite(used)]) < 1e-3), "by_month_5_per_cent": pd.Series((ok & (np.abs(d) > 0.05))).groupby(mth).mean().round(4).to_dict(),
+                                   "other_side_of_60M": int((ok & ((j["mcap_old"] < 60e6) != (j["mcap_r"] < 60e6))).sum()),
+                                   "sources_where_they_differ_new_file": {str(k): int(v) for k, v in j.loc[ok & (np.abs(d) > 0.05), "shares_src_r"].astype(str).value_counts().head(8).items()},
+                                   "sources_where_they_differ_old_file": {str(k): int(v) for k, v in j.loc[ok & (np.abs(d) > 0.05), "shares_src_old"].astype(str).value_counts().head(8).items()}}
+        age = j["shares_age_r"].to_numpy("float64")
+        t = j["turnover"].to_numpy("float64")
+        X["age_of_the_share_count"] = {"median_days": float(np.nanmedian(age)), "over_120_days": share(age[np.isfinite(age)] > 120), "over_200_days": share(age[np.isfinite(age)] > 200), "max": float(np.nanmax(age)),
+                                       "median_turnover_age_under_60": float(np.nanmedian(t[age < 60])), "median_turnover_age_over_150": float(np.nanmedian(t[age > 150])),
+                                       "turnover_over_1_age_under_60": share(t[age < 60] > 1), "turnover_over_1_age_over_150": share(t[age > 150] > 1)}
+        del a, b, j
+    except Exception as e:
+        ERR["extra_universe"] = repr(e)[:300]
+    u = u60_of(sp)
+    c, cf = card(["n30_250", "t_runner_c250", "off_high", "pos52", "maxup60", "g80_g9", "days_since_rs", "si_float", "sh_chg120", "turn5_shares", "turn20_shares", "fa_mates", "ret60", "h83_h11", "t_sess_since_run", "f85_f4a", "below1_30", "lpx",
+                  "si_now_dtc", "deficiency_open", "late365", "fo_late365", "distress365", "fo_distress365", "rs3y", "s84_e1", "supply_open", "t5_supply_or_varprice", "t10_prior_pump_or_rs", "t6_releases_3days20", "rel20", "fo_reports20"])
+    c = c.merge(u, on=["stock", "date"], how="left").merge(sp[["stock", "date", "off_high", "ret60", "runner_c250", "hist_n"]].rename(columns={"off_high": "A_off_high", "ret60": "A_ret60"}), on=["stock", "date"], how="left")
+    c = c[c["u60"].eq(True)].reset_index(drop=True)
+    g = lambda k: c[k].to_numpy("float64")
+    full = g("hist_n") >= 250
+    both = np.isfinite(g("n30_250")) & np.isfinite(g("t_runner_c250"))
+    d1 = g("off_high") + 1 - g("A_off_high")
+    d2 = g("ret60") - g("A_ret60")
+    X["old_price_layer_against_the_new"] = {"rows_with_both_counts": int(both.sum()), "days_up_30_fewer_than_runner_days": int((both & (g("n30_250") < g("t_runner_c250"))).sum()), "of_them_with_a_full_history": int((both & full & (g("n30_250") < g("t_runner_c250"))).sum()),
+                                            "more_by_10_or_more": int((both & (g("n30_250") - g("t_runner_c250") >= 10)).sum()), "equal": int((both & (g("n30_250") == g("t_runner_c250"))).sum()),
+                                            "off_high_both": int(np.isfinite(d1).sum()), "off_high_differs_by_0_02": int((np.abs(d1) > 0.02).sum()), "off_high_differs_by_0_2": int((np.abs(d1) > 0.2).sum()),
+                                            "off_high_differs_by_0_2_with_a_full_history": int(((np.abs(d1) > 0.2) & full).sum()), "ret60_both": int(np.isfinite(d2).sum()), "ret60_differs_by_0_02": int((np.abs(d2) > 0.02).sum()),
+                                            "ret60_differs_by_0_5": int((np.abs(d2) > 0.5).sum()), "ret60_differs_with_a_full_history": int(((np.abs(d2) > 0.02) & full).sum())}
+    dd = g("g80_g9") - g("days_since_rs")
+    m = (g("g80_g9") < 365) & (g("days_since_rs") < 365)
+    X["two_clocks_since_a_reverse_split"] = {"both_under_365": int(m.sum()), "difference": {str(int(k)): int(n) for k, n in zip(*np.unique(dd[m], return_counts=True))} if m.sum() and len(np.unique(dd[m])) < 40 else "many"}
+    X["card_tails"] = {"si_float_over_1": int((g("si_float") > 1).sum()), "si_float_over_10": int((g("si_float") > 10).sum()), "sh_chg120_under_minus_5": int((g("sh_chg120") < -5).sum()), "sh_chg120_over_5": int((g("sh_chg120") > 5).sum()),
+                       "turn5_over_1": int((g("turn5_shares") > 1).sum()), "turn20_over_20": int((g("turn20_shares") > 20).sum()), "days_to_cover_at_30": int((g("si_now_dtc") >= 30).sum()),
+                       "late365_and_fo_late365_agree": share((g("late365") > 0) == (g("fo_late365") > 0)), "late365_only": int(((g("late365") > 0) & (g("fo_late365") == 0)).sum()), "fo_late365_only": int(((g("late365") == 0) & (g("fo_late365") > 0)).sum()),
+                       "distress_only_stored": int(((g("distress365") > 0) & (g("fo_distress365") == 0)).sum()), "distress_only_filed": int(((g("distress365") == 0) & (g("fo_distress365") > 0)).sum()),
+                       "rs3y_zero_but_a_split_within_365_days": int(((g("rs3y") == 0) & (g("days_since_rs") < 365)).sum()), "rs3y_positive_no_split_365": int(((g("rs3y") > 0) & (g("days_since_rs") == 400)).sum()),
+                       "rows_with_a_split_within_365_days": int((g("days_since_rs") < 365).sum()), "supply_open_and_t5_agree": share(g("supply_open")[np.isfinite(g("t5_supply_or_varprice"))] <= g("t5_supply_or_varprice")[np.isfinite(g("t5_supply_or_varprice"))])}
+    fm = c.groupby("date")["fa_mates"].agg(["max", "median"])
+    X["filing_agent"] = {"largest_group_median_day": float(fm["max"].median()), "median_mates": float(fm["median"].median()), "rows_a_day": float(c.groupby("date").size().median())}
+    del c
+    w, wf = wave()
+    w = w.merge(u, on=["stock", "date"], how="left")
+    w = w[w["u60"].eq(True)]
+    h = lambda k: w[k].to_numpy("float64") if k in w else np.full(len(w), np.nan)
+    X["wave_tails"] = {"deadline_days_known": int(np.isfinite(h("deadline_days")).sum()), "deadline_over_60_days_ago": int((h("deadline_days") < -60).sum()), "deadline_over_a_year_ago": int((h("deadline_days") < -365).sum()),
+                       "deadline_ahead": int((h("deadline_days") >= 0).sum()), "sec_deadline_negative": int((h("sec_deadline_days") < 0).sum()), "sec_deadline_at_minus_200": int((h("sec_deadline_days") <= -200).sum()),
+                       "exp_report_negative": int((h("exp_report_days") < 0).sum()), "short_volume_share_over_1": int((h("short_volume_share") > 1).sum()), "short_volume_share_at_100": int((h("short_volume_share") >= 100).sum()),
+                       "room_atm_positive": int((h("room_atm") > 0).sum()), "room_shelf_positive": int((h("room_shelf") > 0).sum()), "room_resale_positive": int((h("room_resale") > 0).sum()),
+                       "up_halts5_over_10": int((h("up_halts5") > 10).sum()), "rs_days_since_zero": int((h("rs_days_since") == 0).sum()), "pt_rs120_ones": int((h("pt_rs120") == 1).sum()), "c_rs_short_ones": int((h("c_rs_short") == 1).sum()),
+                       "c_squeeze_setup_ones": int((h("c_squeeze_setup") == 1).sum()), "ftd_shares_at_1": int((h("ftd_shares") >= 1).sum()), "h83_h9_over_1": int((h("h83_h9") > 1).sum()),
+                       "filer_agent_ring_between_0_and_1": int(((h("filer_agent_ring") > 0) & (h("filer_agent_ring") < 1)).sum())}
+    # bars that cannot be: 2024 to mid 2025
+    try:
+        P = read("v11r/stage1/prices_daily.parquet", ["sid", "date", "o", "h", "l", "c", "v", "n", "dv", "raw_c", "fac"], [("date", ">=", pd.Timestamp("2023-12-01")), ("date", "<=", UNTIL)])
+        P["date"] = day(P["date"])
+        P = P.sort_values(["sid", "date"])
+        tr = ((P["n"] > 0) & (P["v"] > 0)).to_numpy()
+        pc = P.groupby("sid", sort=False)["c"].shift(1).to_numpy("float64")
+        pf = P.groupby("sid", sort=False)["fac"].shift(1).to_numpy("float64")
+        pdte = P.groupby("sid", sort=False)["date"].shift(1)
+        gapdays = (P["date"] - pdte).dt.days.to_numpy("float64")
+        o_, h_, l_, c_ = (P[k].to_numpy("float64") for k in ("o", "h", "l", "c"))
+        with np.errstate(all="ignore"):
+            r1 = c_ / pc - 1
+            fstep = np.abs(np.log(P["fac"].to_numpy("float64") / pf)) > 0.02
+        big = r1 > 3
+        X["bars"] = {"rows": int(len(P)), "traded": int(tr.sum()), "close_over_high": int((tr & (c_ > h_ * (1 + 1e-6))).sum()), "close_under_low": int((tr & (c_ < l_ * (1 - 1e-6))).sum()), "open_outside": int((tr & ((o_ > h_ * (1 + 1e-6)) | (o_ < l_ * (1 - 1e-6)))).sum()),
+                     "high_under_low": int((h_ < l_).sum()), "not_traded_rows": int((~tr).sum()), "not_traded_with_a_range": int((~tr & (h_ > l_)).sum()), "not_traded_close_differs_from_the_close_before": int((~tr & np.isfinite(pc) & (np.abs(c_ / pc - 1) > 1e-6)).sum()),
+                     "days_up_over_300_per_cent": int(big.sum()), "of_them_on_a_day_the_factor_steps": int((big & fstep).sum()), "of_them_after_a_gap_of_over_10_days": int((big & (gapdays > 10)).sum()),
+                     "of_them_with_under_50000_dollars": int((big & (P["dv"].to_numpy("float64") < 50000)).sum()), "gap_between_rows_over_5_days": int((gapdays > 5).sum()), "gap_over_30_days": int((gapdays > 30).sum()),
+                     "dollars_missing": int(P["dv"].isna().sum()), "dollars_zero_though_traded": int((tr & ~(P["dv"] > 0).to_numpy()).sum())}
+    except Exception as e:
+        ERR["extra_bars"] = repr(e)[:300]
+    RES["extra"] = X
+
+
+PARTS = {"src": part_src, "extra": part_extra, "fp": part_fp, "pairs": part_pairs, "hyp": part_hyp, "rebuild": part_rebuild, "digest": part_digest}
 
 
 def store(tag):

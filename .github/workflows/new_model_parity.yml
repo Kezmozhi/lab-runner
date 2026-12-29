@@ -3,11 +3,12 @@ name: New model, does the live path equal the backtest?
 #   base      the backtest's inputs and its four quarters' fits, held against the stored scores        archive   the live path on the archive's files        alpaca   the live path on the price server's data
 #   fit-try   the last fit's whole road on shuffled labels; nothing is stored                          try-out   tonight's evening with an old model: counts and times, nothing is written
 #   why       where the server and the archive differ, counts by cause, from the stored comparison
+#   inputs    the age of a price series and the share count, live against archive: how many first names change through each alone
 # Private results: new_model_live_v1/parity/ on the archive. This log is public: only the program's own lines of words and counts. Started by hand only. Research only, not trading advice.
 on:
   workflow_dispatch:
     inputs:
-      stage: { description: "the step", required: true, type: choice, options: [base, archive, alpaca, why, fit-try, try-out] }
+      stage: { description: "the step", required: true, type: choice, options: [base, archive, alpaca, why, inputs, fit-try, try-out] }
       commit: { description: "lab commit (40 hex)", required: true }
 permissions: { contents: read }
 concurrency: { group: new-model-parity, cancel-in-progress: false }
@@ -21,7 +22,7 @@ jobs:
       - uses: actions/checkout@v4
         with: { repository: Kemo-Stock/microcap-signal-lab-data, ref: "${{ inputs.commit }}", token: "${{ secrets.LAB_REPO_TOKEN }}", path: lab, persist-credentials: false, sparse-checkout: "code\ndocs" }
       - uses: actions/checkout@v4
-        if: inputs.stage == 'try-out'
+        if: inputs.stage == 'try-out' || inputs.stage == 'inputs'
         with: { repository: Kemo-Stock/microcap-signal-lab-data, ref: checkpoint1, token: "${{ secrets.LAB_REPO_TOKEN }}", path: records, persist-credentials: false, sparse-checkout: "data/live/night\ndata/live/slow_store" }
       - uses: actions/setup-python@v5
         with: { python-version: "3.13" }

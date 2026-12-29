@@ -1,0 +1,28 @@
+name: New model, the last fit
+# Amendment 113, arm A, evening line, setting small_trees, on all rows that the dated note allows (the lab's code/live/new_model_fit.py at the commit given). Once: the program refuses while the note has not
+# fixed the training months, when its text is another one, and when the model is there already. The model goes to the private archive (new_model_live_v1/model.json); this public log gets its hash and counts.
+# Started by hand only. Research only, not trading advice.
+on:
+  workflow_dispatch:
+    inputs:
+      commit: { description: "lab commit (40 hex) that holds the frozen note", required: true }
+permissions: { contents: read }
+concurrency: { group: new-model-fit, cancel-in-progress: false }
+jobs:
+  fit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env: { SHA: "${{ inputs.commit }}" }
+    steps:
+      - run: printf '%s' "$SHA" | grep -qE '^[0-9a-f]{40}$' || { echo "::error::commit must be 40 hex"; exit 1; }
+      - uses: actions/checkout@v4
+        with: { repository: Kemo-Stock/microcap-signal-lab-data, ref: "${{ inputs.commit }}", token: "${{ secrets.LAB_REPO_TOKEN }}", path: lab, persist-credentials: false, sparse-checkout: "code\ndocs\nprereg" }
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.13" }
+      - run: pip install --quiet numpy==2.1.3 pandas==2.3.3 scikit-learn==1.9.1 pyarrow requests huggingface_hub
+      - run: sudo fallocate -l 12G /mnt/more && sudo chmod 600 /mnt/more && sudo mkswap /mnt/more > /dev/null && sudo swapon /mnt/more || true
+      - name: Fit (one public line)
+        env: { HF_TOKEN: "${{ secrets.HF_TOKEN }}", HF_HUB_DISABLE_PROGRESS_BARS: "1", COMMIT: "${{ inputs.commit }}" }
+        run: |
+          set -o pipefail
+          python3 -W ignore lab/code/live/new_model_fit.py --mode fit 2>/dev/null | grep '^NEWMODEL '

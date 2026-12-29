@@ -28,6 +28,11 @@ def frames(box, ids, sids, ciks):
     return f
 
 
+def calendar(box):
+    """days on which many stocks traded"""
+    x = read(box, S1 + "prices_daily.parquet", ["date"], when="date", start="2021-01-01")["date"].value_counts(); return np.sort(x.index[x > .2 * x.median()].to_numpy("datetime64[ns]"))
+
+
 def near(a, b, tol=2e-4):
     return (np.isnan(a) and np.isnan(b)) or a == b or abs(a - b) <= tol * max(1e-3, abs(a), abs(b)) + 1e-6
 
@@ -65,7 +70,7 @@ def one(stock, rows, G, cal):
 def build(box, say):
     s = sample.spine(box); rows = sample.draw(box, s, say); say("sample evenings", len(rows)); ids = sorted(set(rows["stock"])); say("sample stocks", len(ids)); c, w = stored(box, rows["row"].tolist())
     U0 = read(box, S1 + "universe_daily.parquet", ["stock_id", "cik"], stock=ids, when="date", start="2023-12-01"); ciks = sorted({int(x) for x in U0["cik"].dropna().unique()}); f = frames(box, ids, None, ciks)
-    cal = np.sort(read(box, S1 + "prices_daily.parquet", ["date", "sid"], stock=["SPY", "AAPL", "MSFT"], key="sid", when="date", start="2021-01-01")["date"].unique()).astype("datetime64[ns]"); say("sessions", len(cal))
+    cal = calendar(box); say("sessions", len(cal))
     G = {k: dict(tuple(v.groupby("cik" if k == "facts" else "sid" if k == "P" else "stock_id"))) for k, v in f.items() if isinstance(v, pd.DataFrame)}; G["empty"] = {k: v.iloc[:0] for k, v in f.items() if isinstance(v, pd.DataFrame)}; G["ftd_release"] = f["ftd_release"]
     res = []
     for st, g in rows.groupby("stock"):

@@ -2,11 +2,12 @@ name: New model, does the live path equal the backtest?
 # Amendment 113, arm A. The code is the private lab's branch new-model-live-1229 (code/live/new_model_parity.py and new_model_fit.py) at the commit given. Past evenings before 30 June 2025; inputs and scores only, no outcome is counted.
 #   base      the backtest's inputs and its four quarters' fits, held against the stored scores        archive   the live path on the archive's files        alpaca   the live path on the price server's data
 #   fit-try   the last fit's whole road on shuffled labels; nothing is stored                          try-out   tonight's evening with an old model: counts and times, nothing is written
+#   why       where the server and the archive differ, counts by cause, from the stored comparison
 # Private results: new_model_live_v1/parity/ on the archive. This log is public: only the program's own lines of words and counts. Started by hand only. Research only, not trading advice.
 on:
   workflow_dispatch:
     inputs:
-      stage: { description: "the step", required: true, type: choice, options: [base, archive, alpaca, fit-try, try-out] }
+      stage: { description: "the step", required: true, type: choice, options: [base, archive, alpaca, why, fit-try, try-out] }
       commit: { description: "lab commit (40 hex)", required: true }
 permissions: { contents: read }
 concurrency: { group: new-model-parity, cancel-in-progress: false }

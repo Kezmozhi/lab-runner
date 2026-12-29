@@ -1,0 +1,30 @@
+name: A115, every feature (inputs, wave data, harness on made-up or shuffled outcomes)
+# Runs one step of code/lab/a115 of the given lab commit. Reads the private archive, writes only into feature_gate_v1/, feature_wave1_v1/ and a115_v1/ there.
+# This log is public: words and counts only, never a stock, the date of an event, a value or a key. Started by hand only, no schedule. Research only, not trading advice.
+on:
+  workflow_dispatch:
+    inputs:
+      commit: { description: "lab commit (40 hex)", required: true }
+      step: { description: "module of code/lab/a115", required: true }
+      parts: { description: "parts as a JSON list, one job each", required: true, default: '[""]' }
+permissions: { contents: read }
+jobs:
+  work:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    strategy: { fail-fast: false, max-parallel: 8, matrix: { part: "${{ fromJSON(inputs.parts) }}" } }
+    env: { SHA: "${{ inputs.commit }}", STEP: "${{ inputs.step }}", PART: "${{ matrix.part }}" }
+    steps:
+      - name: Check the inputs
+        run: |
+          printf '%s' "$SHA" | grep -qE '^[0-9a-f]{40}$' && printf '%s' "$STEP" | grep -qE '^[a-z0-9_]{1,30}$' && printf '%s' "$PART" | grep -qE '^[A-Za-z0-9_-]{0,20}$' || { echo BAD_INPUT; exit 1; }
+      - uses: actions/checkout@v4
+        with: { repository: Kemo-Stock/microcap-signal-lab-data, ref: "${{ inputs.commit }}", token: "${{ secrets.LAB_REPO_TOKEN }}", path: lab, sparse-checkout: "code/lab\ncode/live\ncode/product\nprereg", persist-credentials: false }
+      - uses: actions/checkout@v4          # the night card's builders at the commit that made the stored card
+        with: { repository: Kemo-Stock/microcap-signal-lab-data, ref: 9f75d01d969e27c4530b497ad6570cd52a4cab9c, token: "${{ secrets.LAB_REPO_TOKEN }}", path: card, sparse-checkout: "code/lab\ncode/live\ncode/product", persist-credentials: false }
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.13" }
+      - run: pip install --quiet huggingface_hub pyarrow pandas==2.3.3 numpy==2.1.3 scikit-learn==1.9.1 scipy
+      - run: sudo fallocate -l 14G /mnt/more && sudo chmod 600 /mnt/more && sudo mkswap /mnt/more > /dev/null && sudo swapon /mnt/more || true
+      - env: { LAB: "${{ github.workspace }}/lab", CARD: "${{ github.workspace }}/card", HF_TOKEN: "${{ secrets.HF_TOKEN }}", HF_HUB_DISABLE_PROGRESS_BARS: "1" }
+        run: python3 lab/code/lab/a115/run.py "$STEP" "$PART" 2> /dev/null

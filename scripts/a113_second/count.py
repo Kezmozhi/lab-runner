@@ -35,9 +35,10 @@ def main(box):
     out["range"] = {"lines": n_lines, "stored": int(np.isfinite(b).sum()), "same": int(np.isclose(a, b, rtol=1e-5, atol=1e-7)[np.isfinite(b)].sum()), "rows_without": int(np.isnan(a).sum()), "ranked_without_stored": int((night["ranked2"] & ~np.isfinite(b)).sum())}
     s = sc[sc["line"] == "night"]; night = night.merge(s[["stock", "date", "A", "B"]], on=["stock", "date"], how="left"); inside = (night["w"] >= first) & (night["w"] <= last)
     out["scores"] = {"night_rows_in_the_window": int(inside.sum()), "with_A": int(night.loc[inside, "A"].notna().sum()), "scored_rows_without_a_stored_row": int((~pd.MultiIndex.from_frame(s[["stock", "date"]]).isin(pd.MultiIndex.from_frame(night[["stock", "date"]]))).sum()), "equal_scores_in_a_session": int(night[inside & night["A"].notna()].duplicated(["w", "A"]).sum())}
-    for r in (False, True):
-        S.EVENING_TOUCH_IS_NEXT = r
+    for r, z in (("counts", False), ("left out", False), ("opens none", False), ("left out", True)):
+        S.ALREADY, S.EVENING_TOUCH_IS_NEXT = r, z
         W = S.world(night, day, cal); ev = S.all_spikes(W, first, last); all_ = len(ev); ev = ev[ev["mcap"] < S.CAP].reset_index(drop=True); q = S.restart_state(W, night, cal); d = pd.concat([night, q], axis=1); d = d[inside & (d["mcap"] < S.CAP)]
+        out.setdefault("rows_already", int((night["already"] == 1).sum())); out.setdefault("already_and_touching", int(((night["already"] == 1) & (night["touch30"] == 1)).sum()))
         o = {"spikes_all_sizes": all_, "spikes_under_60M": len(ev), "restarts": int(ev["restart"].sum()), "by_rule_2": int(ev["by_rule_2"].sum()), "lists": {}}
         for pool in ("ranked_in_round_2", "every_row"):
             x = d if pool == "every_row" else d[d["ranked2"]]; c = x[x["rested"] & (x["far"] <= S.NEAR)]
@@ -47,7 +48,8 @@ def main(box):
                 t = t.assign(rng=t["rng"].fillna(-1))
                 for n in (20, 60, 100):
                     l = S.top(t, keys, n); g = got[k, n] = S.named(l, ev, cal)
-                    o["lists"][pool]["%s_%d" % (k, n)] = {"places": len(l), "stocks": int(l["stock"].nunique()), "before_10": int(g[0].sum()), "before_30": int(g[1].sum()), "before_10_restarts": int((g[0] & ev["restart"]).sum()), "by_quarter": {str(u): int(v) for u, v in pd.Series(g[0]).groupby(cal[ev["w"]].to_period("Q")).sum().items()}}
-            o["lists"][pool]["differences"] = {"%s_less_%s_%d" % (a, b, n): S.interval(got[a, n][0], got[b, n][0], ev["w"], first, last) for a, b in itertools.product("AB", ("restart_widest", "restart_freshest", "restart_not_begun", "range")) for n in (20, 60)}
-        out["readings"]["an evening touch belongs to %s" % ("the next session" if r else "its own day")] = o
+                    o["lists"][pool]["%s_%d" % (k, n)] = {"places": len(l), "stocks": int(l["stock"].nunique()), "before_10": int(g[0].sum()), "before_30": int(g[1].sum()), "by_quarter": {str(u): int(v) for u, v in pd.Series(g[0]).groupby(cal[ev["w"]].to_period("Q")).sum().items()}}
+            o["lists"][pool]["differences"] = {"%s_less_%s_%d" % (a, b, n): S.interval(got[a, n][0], got[b, n][0], ev["w"], first, last) for a, b in itertools.product("AB", ("restart_freshest", "restart_not_begun")) for n in (20, 60)}
+        out["readings"]["%s, evening touch %s" % (r, "next session" if z else "own day")] = o
     box.put("count.json", out)
+    box.put("count_short.json", {k: {"spikes": v["spikes_under_60M"], "all": v["spikes_all_sizes"], "restarts": v["restarts"], **{p + " " + n: [x["before_10"], x["before_30"]] for p, q in v["lists"].items() for n, x in q.items() if n != "differences"}} for k, v in out["readings"].items()})

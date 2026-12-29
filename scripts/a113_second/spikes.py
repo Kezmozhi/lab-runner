@@ -9,6 +9,8 @@ EVE, MORN, SPAN, NEAR, CAP = np.timedelta64(20 * 60 + 40, "m"), np.timedelta64(9
 NAT = np.datetime64("NaT", "ns")
 EVENING_TOUCH_IS_NEXT = False                 # the text does not say to which session a touch after 16:05 belongs; both readings are counted
 
+ALREADY = "left out"                          # "left out" of touches altogether; "opens none": opens no spike and is a touch all the same; "counts": like any other row
+
 
 class Stock:
     """the rows of one stock, both lines, in the order of their list times"""
@@ -19,7 +21,7 @@ class Stock:
         self.at, self.w = d + np.where(night, EVE, MORN), i + night
         o = np.argsort(self.at, kind="stable"); self.at, self.w, night, i = self.at[o], self.w[o], night[o], i[o]
         x = lambda c: g[c].to_numpy()[o]
-        self.hit = x("touch30").astype(float) == 1; self.T, self.K, self.F = (x(c).astype("datetime64[ns]") for c in ("first_touch", "first_known_touch", "first_10")); self.mcap = x("mcap").astype(float)
+        self.hit = x("touch30").astype(float) == 1; stood = x("already").astype(float) == 1; self.T, self.K, self.F = (x(c).astype("datetime64[ns]") for c in ("first_touch", "first_known_touch", "first_10")); self.mcap = x("mcap").astype(float)
         lost, odd = x("sessions_not_covered").astype(float), (x("crosses_a_split").astype(float) == 1) | (x("splits_contradict").astype(float) == 1)
         # what is known of each session
         self.quiet, self.quiet_past = np.zeros(n + 6, bool), np.zeros(n + 6, bool); whole, whole_past = np.zeros(n + 6, bool), np.zeros(n + 6, bool)
@@ -31,7 +33,8 @@ class Stock:
             if not up and not u and np.isfinite(k):
                 self.quiet[w] = whole[w]; self.quiet_past[w] = whole_past[w]
         self.night_f = dict(zip(self.w[night].tolist(), self.F[night]))
-        self.done = np.sort(self.K[self.hit & ~np.isnat(self.K)])
+        self.hit &= ~(stood & (ALREADY != "counts"))                                              # amendment 111, section 1: a Night row that stood at the line when the list was made is not judged
+        self.done = np.sort(self.K[(self.hit | (stood & (x("touch30").astype(float) == 1) & (ALREADY == "opens none"))) & ~np.isnat(self.K)])
 
     def session(self, t):
         """the session to which a print belongs: after 20:00 none is printed, and the evening after the close of s - 1 belongs to s only for the word quiet, so evening prints are counted as s here"""
@@ -78,7 +81,7 @@ class Stock:
 
 
 def world(night, day, cal):
-    keep = ["stock", "date", "touch30", "first_touch", "first_known_touch", "first_10", "mcap", "sessions_not_covered", "crosses_a_split", "splits_contradict"]
+    keep = ["stock", "date", "already", "touch30", "first_touch", "first_known_touch", "first_10", "mcap", "sessions_not_covered", "crosses_a_split", "splits_contradict"]
     d = pd.concat([night[keep].assign(night_line=True), day[keep].assign(night_line=False)], ignore_index=True)
     return {s: Stock(g, cal) for s, g in d.groupby("stock", sort=True)}
 

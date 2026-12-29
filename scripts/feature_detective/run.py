@@ -66,8 +66,15 @@ def num(d, feats):
 def spine():
     have = cols_of("feature_gate_v1/spine.parquet")
     feats = [c for c in A45 + B7 if c in have]
-    d = keyed(read("feature_gate_v1/spine.parquet", ["stock", "date", "close", "mcap", "sid"] + feats))
-    return num(d, feats), feats
+    d = read("feature_gate_v1/spine.parquet", ["stock", "date", "close", "mcap", "sid"] + feats)
+    d["row"] = np.arange(len(d))                                               # the card and the wave table number the spine's rows so
+    return num(keyed(d), feats), feats
+
+
+def spine_keys():
+    d = read("feature_gate_v1/spine.parquet", ["stock", "date"])
+    d["row"] = np.arange(len(d))
+    return keyed(d)
 
 
 def card_names():
@@ -80,24 +87,25 @@ def wave_names():
 
 def card(feats=None, why=False):
     names = card_names() if feats is None else feats
-    out = []
+    out, keys = [], spine_keys()
     for q in ("2024Q1", "2024Q2", "2024Q3", "2024Q4", "2025Q1", "2025Q2"):
         p = "feature_gate_v1/card/%s.parquet" % q
         have = cols_of(p)
-        k = [c for c in ("stock", "stock_id", "date", "night") if c in have]
         f = [c for c in names if c in have]
-        w = [c + "__why" for c in f if c + "__why" in have] if why else []
-        out.append(num(keyed(read(p, k + f + w)), f))
+        out.append(num(read(p, ["row"] + f), f))
     d = pd.concat(out, ignore_index=True)
+    d = keys.merge(d, on="row", how="inner")
     return d, [c for c in names if c in d]
 
 
 def wave():
     names = wave_names()
     have = cols_of("feature_wave1_v1/wave1.parquet")
-    k = [c for c in ("stock", "stock_id", "date", "night") if c in have]
     f = [c for c in names if c in have]
-    return num(keyed(read("feature_wave1_v1/wave1.parquet", k + f)), f), f
+    if "stock" in have and "date" in have:
+        return num(keyed(read("feature_wave1_v1/wave1.parquet", ["stock", "date"] + f)), f), f
+    d = spine_keys().merge(read("feature_wave1_v1/wave1.parquet", ["row"] + f), on="row", how="inner")
+    return num(d, f), f
 
 
 def u60_of(sp):
@@ -233,7 +241,7 @@ def part_src():
         try:
             have = cols_of(p)
             d = read(p, ["stock_id", t, "ts_quality", "event_time"])
-            d[t] = pd.to_datetime(d[t])
+            d[t] = pd.to_datetime(d[t], errors="coerce")
             d = d[(d[t] <= UNTIL + pd.Timedelta(days=1)) & (d[t] >= pd.Timestamp("2018-01-01"))]
             m = d[t].dt.to_period("M").astype(str)
             o = {"columns": have, "records": pd.Series(1, index=m).groupby(level=0).sum().to_dict(), "without_a_stock": round(float(d["stock_id"].isna().mean()), 4)}
@@ -245,7 +253,7 @@ def part_src():
             o["at_midnight_share"] = round(float((hr == 0).mean()), 4)
             o["after_2040_share"] = round(float((hr > 20 * 60 + 40).mean()), 4)
             if "event_time" in d:
-                lag = (d[t] - pd.to_datetime(d["event_time"])).dt.total_seconds() / 86400
+                lag = (d[t] - pd.to_datetime(d["event_time"], errors="coerce")).dt.total_seconds() / 86400
                 o["lag_days"] = {"median": float(np.nanmedian(lag)), "p05": float(np.nanquantile(lag, 0.05)), "p95": float(np.nanquantile(lag, 0.95)), "negative": int((lag < 0).sum())}
             RES["src_" + name] = o
         except Exception as e:
@@ -428,6 +436,29 @@ def part_hyp():
         del P
     except Exception as e:
         ERR["hyp_ties"] = repr(e)[:300]
+    # FINRA's own lines: the lag of publication, and the change across a split
+    try:
+        SI = read("v11r/stage1/records/short_interest.parquet", ["stock_id", "available_at", "currentShortPositionQuantity", "previousShortPositionQuantity", "stockSplitFlag", "daysToCoverQuantity", "averageDailyVolumeQuantity", "settlementDate", "revisionFlag", "changePercent"])
+        SI["available_at"] = pd.to_datetime(SI["available_at"], errors="coerce")
+        SI = SI[(SI["available_at"] <= UNTIL) & (SI["available_at"] >= pd.Timestamp("2023-06-01")) & SI["stock_id"].notna()]
+        st_ = pd.to_datetime(SI["settlementDate"], errors="coerce")
+        lag = (SI["available_at"] - st_).dt.total_seconds() / 86400
+        pos, prev = pd.to_numeric(SI["currentShortPositionQuantity"], errors="coerce"), pd.to_numeric(SI["previousShortPositionQuantity"], errors="coerce")
+        SI = SI.assign(pos=pos, prev=prev, st=st_).sort_values(["stock_id", "available_at", "st"]).drop_duplicates(["stock_id", "st"], keep="first")
+        mine = SI.groupby("stock_id")["pos"].shift(1)
+        flag = SI["stockSplitFlag"].astype(str).str.strip().str.upper().isin(["Y", "S", "TRUE", "1"])
+        with np.errstate(all="ignore"):
+            a_, b_ = (SI["pos"] / mine - 1).to_numpy("float64"), (SI["pos"] / SI["prev"] - 1).to_numpy("float64")
+        both = np.isfinite(a_) & np.isfinite(b_)
+        dtc_ = pd.to_numeric(SI["daysToCoverQuantity"], errors="coerce").to_numpy("float64")
+        H["short_interest_lines"] = {"lines": int(len(SI)), "lag_days_median": float(np.nanmedian(lag)), "lag_days_min": float(np.nanmin(lag)), "lag_days_p01": float(np.nanquantile(lag.dropna(), 0.01)), "lag_under_5_days": int((lag < 5).sum()),
+                                     "split_flag_values": {str(k): int(v) for k, v in SI["stockSplitFlag"].astype(str).value_counts().items()}, "revision_flag_values": {str(k): int(v) for k, v in SI["revisionFlag"].astype(str).value_counts().items()},
+                                     "flagged_lines": int(flag.sum()), "change_by_the_line_before_differs_from_FINRAs_by_0_3": int((both & (np.abs(a_ - b_) > 0.3)).sum()), "of_them_flagged": int((both & (np.abs(a_ - b_) > 0.3) & flag.to_numpy()).sum()),
+                                     "both_changes_known": int(both.sum()), "days_to_cover_over_30": int((dtc_ > 30).sum()), "days_to_cover_at_999": int((dtc_ >= 999).sum()), "days_to_cover_negative": int((dtc_ < 0).sum()),
+                                     "days_to_cover_known": int(np.isfinite(dtc_).sum())}
+        del SI
+    except Exception as e:
+        ERR["hyp_si_lines"] = repr(e)[:300]
     # supply calendar: items without a time of publication
     try:
         sc = read("v11r/stage2/supply_calendar.parquet")
@@ -446,7 +477,7 @@ def part_hyp():
         F5["date"], F5["stock"] = day(F5["date"]), F5["stock_id"].astype(str)
         Us = read("v11r/stage1/universe_daily.parquet", ["stock_id", "date", "shares"], [("date", "<=", UNTIL), ("date", ">=", FIRST)])
         Us["date"], Us["stock"] = day(Us["date"]), Us["stock_id"].astype(str)
-        j = F5.merge(Us.sort_values("shares").drop_duplicates(["stock", "date"], keep="last")[["stock", "date", "shares"]], on=["stock", "date"], how="left").merge(u, on=["stock", "date"], how="inner")
+        j = F5.drop(columns="stock_id").merge(Us.sort_values("shares").drop_duplicates(["stock", "date"], keep="last")[["stock", "date", "shares"]], on=["stock", "date"], how="left").merge(u, on=["stock", "date"], how="inner")
         j = j[j["u60"]]
         est = j["float_basis"].isin(["estimated", "cover-page estimate"]).to_numpy()
         fl, sh = j["float"].to_numpy("float64"), j["shares"].to_numpy("float64")

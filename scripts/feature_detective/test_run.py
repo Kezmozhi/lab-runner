@@ -38,7 +38,7 @@ def make(root):
     # the 40 inputs of a few rows by run.py's own reading, so that the comparison has equal rows
     w("feature_gate_v1/spine.parquet", sp)
     names = ["sh_chg120", "days_since_rs", "si_now_sh", "si_now_change", "si_now_dtc", "si_sh", "dtc", "si_float", "si_change", "turn5_shares", "turn20_shares", "turn5_float", "float_turn_sessions", "g80_g9", "n30_250", "off_high",
-             "lpx", "turnover", "below1_30", "ssr_active", "ten_cent", "band_tier", "t_runner_c20", "ret5", "vol20", "maxup60", "xg_failed_lows10", "stair10", "tax_gap"]
+             "lpx", "turnover", "below1_30", "ssr_active", "ten_cent", "band_tier", "t_runner_c20", "t_runner_c250", "pos52", "h83_h11", "fa_mates", "si_now_dtc", "late365", "fo_late365", "distress365", "fo_distress365", "rs3y", "supply_open", "t5_supply_or_varprice", "ret60", "ret5", "vol20", "maxup60", "xg_failed_lows10", "stair10", "tax_gap"]
     json.dump({"features": {k: {} for k in names}}, open(os.path.join(root, "feature_gate_v1/card_coverage.json"), "w"))
     c = pd.DataFrame({"row": np.arange(len(sp))})
     for f in names:
@@ -46,7 +46,7 @@ def make(root):
     c["days_since_rs"] = 400.0
     for q in ("2024Q1", "2024Q2", "2024Q3", "2024Q4", "2025Q1", "2025Q2"):
         w("feature_gate_v1/card/%s.parquet" % q, c[(pd.DatetimeIndex(sp["date"]).to_period("Q").astype(str) == q)])
-    wn = ["pt_sub_dollar", "pt_tiny_value", "ssr_tomorrow", "rs_days_since"]
+    wn = ["pt_sub_dollar", "pt_tiny_value", "ssr_tomorrow", "rs_days_since", "deadline_days", "room_atm"]
     os.makedirs(os.path.join(root, "feature_wave1_v1"), exist_ok=True)
     json.dump({"features": {k: {} for k in wn}}, open(os.path.join(root, "feature_wave1_v1/coverage.json"), "w"))
     wv = sp[["stock", "date"]].copy(); wv.insert(0, "row", np.arange(len(wv)))
@@ -66,9 +66,9 @@ if __name__ == "__main__":
     root, out = tempfile.mkdtemp(), tempfile.mkdtemp()
     make(root)
     env = dict(os.environ, DET_ROOT=root, DET_OUT=out, HF_TOKEN="")
-    r = subprocess.run([sys.executable, os.path.join(HERE, "run.py"), "src,fp,pairs,hyp,rebuild,digest"], env=env, capture_output=True, text=True)
+    r = subprocess.run([sys.executable, os.path.join(HERE, "run.py"), "src,fp,pairs,hyp,rebuild,digest,extra"], env=env, capture_output=True, text=True)
     print(r.stdout, r.stderr[-3000:])
-    err = json.load(open(os.path.join(out, "errors_src_fp_pairs_hyp_rebuild_digest.json")))
+    err = json.load(open(os.path.join(out, "errors_src_fp_pairs_hyp_rebuild_digest_extra.json")))
     print(json.dumps(err, indent=1)[:6000])
     need = {"src_prices.json", "fp_spine.json", "fp_card.json", "fp_wave.json", "pairs.json", "hyp.json", "rebuild.json"}
     assert need <= set(os.listdir(out)), sorted(need - set(os.listdir(out)))

@@ -8,7 +8,7 @@ ROOTS = ("v11r/stage1", "v11r/stage2", "v11/stage1", "v11/stage2", "stage1", "fu
          "gap_fill", "missing_tickers", "connected", "older_s2", "of52_older/", "a113_v1/run", "full_real/extraA", "full_real/free", "full_real/risk", "v11c", "models")
 
 
-def main(box):
+def main(box, mode=""):
     info = list(box.api.list_repo_tree("Kemo2026/microcap-research-archive", repo_type="dataset", recursive=True))
     files = [(x.path, getattr(x, "size", 0) or 0) for x in info if hasattr(x, "size")]
     dirs = collections.defaultdict(list)
@@ -34,4 +34,6 @@ def main(box):
                 print("SCHEMA", p, f.metadata.num_rows, " ".join(k + ":" + v.replace(" ", "") for k, v in cols.items())[:1500])
             except Exception as e:
                 out[p] = "unreadable " + type(e).__name__; print("FAULT unreadable", p)
-    box.keep("probe.json", out); box.store()
+    box.keep("probe.json", out)
+    if mode != "log":
+        box.store()

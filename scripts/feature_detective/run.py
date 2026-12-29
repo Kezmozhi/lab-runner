@@ -1113,8 +1113,8 @@ def store(tag):
             import urllib.request
             with urllib.request.urlopen(urllib.request.Request("https://huggingface.co/api/datasets/%s/commits/main?limit=100" % REPO, headers={"Authorization": "Bearer " + TOKEN}), timeout=60) as r_:
                 new = json.load(r_)
-            mine = [c for c in new if c["title"].startswith("feature_audit_v1") and (now - dt.datetime.fromisoformat(c["date"].replace("Z", "+00:00"))).total_seconds() < 3660]
-            if len(mine) >= 9:
+            mine = [c for c in new if (now - dt.datetime.fromisoformat(c["date"].replace("Z", "+00:00"))).total_seconds() < 3660]      # all auditors share the hour: at most 4, so wait while 3 stand
+            if len(mine) >= 3:
                 time.sleep(60)
                 continue
         except Exception:

@@ -469,9 +469,10 @@ def part_live():
         a, b = a[a[dcol] <= UNTIL], b[b[dcol] <= UNTIL]
     X["rows"] = {"alpaca": int(len(a)), "archive": int(len(b))}
     if keys and len(a) and len(b):
-        j = a.merge(b, on=keys, how="outer", suffixes=("_live", "_file"), indicator=True)
-        X["rows"].update({str(k): int(v) for k, v in j["_merge"].value_counts().items()})
-        both = j[j["_merge"] == "both"]
+        a, b = (d.drop(columns=[c for c in d.columns if c.startswith("_")]).drop_duplicates(keys) for d in (a, b))
+        j = a.merge(b, on=keys, how="outer", suffixes=("_live", "_file"), indicator="both_")
+        X["rows"].update({str(k): int(v) for k, v in j["both_"].value_counts().items()})
+        both = j[j["both_"] == "both"]
         out = {}
         for c in [c for c in a.columns if c not in keys and c in b.columns and not R.BAD_NAME(c)]:
             x, y = pd.to_numeric(both[c + "_live"], errors="coerce").to_numpy("float64"), pd.to_numeric(both[c + "_file"], errors="coerce").to_numpy("float64")

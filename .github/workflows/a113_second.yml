@@ -17,7 +17,7 @@ jobs:
       - run: pip install --quiet huggingface_hub pyarrow pandas==2.3.3 numpy==2.1.3 scikit-learn==1.9.1 && for t in scripts/a113_second/test_*.py; do [ -e "$t" ] || continue; python3 "$t" > /dev/null 2>&1 || { echo TEST_FAILED; exit 1; }; done
       - uses: actions/checkout@v4          # step compare only: the first program's own input code, read-only, at the commit of its run
         if: inputs.stage == 'compare'
-        with: { repository: Kemo-Stock/microcap-signal-lab-data, ref: c8ee0435281e5b84c8f5e4955e82ea300514a803, token: "${{ secrets.LAB_REPO_TOKEN }}", path: lab, sparse-checkout: code/lab, persist-credentials: false }
+        with: { repository: Kemo-Stock/microcap-signal-lab-data, ref: c8ee0435281e5b84c8f5e4955e82ea300514a803, token: "${{ secrets.LAB_REPO_TOKEN }}", path: lab, sparse-checkout: "code/lab\ncode/live", persist-credentials: false }
       - run: sudo fallocate -l 12G /mnt/more && sudo chmod 600 /mnt/more && sudo mkswap /mnt/more > /dev/null && sudo swapon /mnt/more || true
       - env: { LAB: "${{ github.workspace }}/lab", HF_TOKEN: "${{ secrets.HF_TOKEN }}", HF_HUB_DISABLE_PROGRESS_BARS: "1", STAGE: "${{ inputs.stage }}" }
         run: python3 scripts/a113_second/run.py "$STAGE" 2> /dev/null

@@ -18,7 +18,7 @@ def main(box, mode=""):
     box.keep("tree.json", tree)
     print("COUNT folders", len(tree), "files", len(files))
     out, n = {}, 0
-    roots = ("v11r/stage1", "v11r/stage2", "v11/stage1", "v11/stage2", "stage1", "stage2", "press_stream", "new_model_live_v1", "older_s2", "gap_fill", "missing_tickers", "feature_gate_v1/card", "models", "v11c", "of52_older/", "full_real/susp", "full_real/free", "full_real/daily/", "full_real/intraday/", "a113_v1") if mode.startswith("core") else ROOTS
+    roots = ("v11r/stage1", "v11r/stage2", "v11/stage1", "v11/stage2", "stage1/", "stage2/", "press_stream", "new_model_live_v1", "older_s2", "feature_gate_v1/card", "v11c/", "full_real/susp", "full_real/free", "full_real/daily/", "full_real/intraday/") if mode.startswith("core") else ROOTS
     for d in sorted(dirs):
         if not d.startswith(roots) or not allowed(d):
             continue

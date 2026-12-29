@@ -40,20 +40,21 @@ def make(root):
     names = ["sh_chg120", "days_since_rs", "si_now_sh", "si_now_change", "si_now_dtc", "si_sh", "dtc", "si_float", "si_change", "turn5_shares", "turn20_shares", "turn5_float", "float_turn_sessions", "g80_g9", "n30_250", "off_high",
              "lpx", "turnover", "below1_30", "ssr_active", "ten_cent", "band_tier", "t_runner_c20", "ret5", "vol20", "maxup60", "xg_failed_lows10", "stair10", "tax_gap"]
     json.dump({"features": {k: {} for k in names}}, open(os.path.join(root, "feature_gate_v1/card_coverage.json"), "w"))
-    c = sp[["stock", "date"]].rename(columns={"stock": "stock_id", "date": "night"})
+    c = pd.DataFrame({"row": np.arange(len(sp))})
     for f in names:
-        c[f] = rng.uniform(0, 1, len(c)); c[f + "__why"] = np.int8(0)
+        c[f] = rng.uniform(0, 1, len(c)).astype("float32")
     c["days_since_rs"] = 400.0
     for q in ("2024Q1", "2024Q2", "2024Q3", "2024Q4", "2025Q1", "2025Q2"):
-        w("feature_gate_v1/card/%s.parquet" % q, c[pd.DatetimeIndex(c["night"]).to_period("Q").astype(str) == q])
+        w("feature_gate_v1/card/%s.parquet" % q, c[(pd.DatetimeIndex(sp["date"]).to_period("Q").astype(str) == q)])
     wn = ["pt_sub_dollar", "pt_tiny_value", "ssr_tomorrow", "rs_days_since"]
     os.makedirs(os.path.join(root, "feature_wave1_v1"), exist_ok=True)
     json.dump({"features": {k: {} for k in wn}}, open(os.path.join(root, "feature_wave1_v1/coverage.json"), "w"))
-    wv = sp[["stock", "date"]].copy()
+    wv = sp[["stock", "date"]].copy(); wv.insert(0, "row", np.arange(len(wv)))
     for f in wn:
         wv[f] = rng.integers(0, 2, len(wv)).astype(float)
     w("feature_wave1_v1/wave1.parquet", wv)
-    rec = pd.DataFrame({"stock_id": rng.choice(U["stock_id"].unique(), 500), "available_at": pd.to_datetime(rng.choice(cal, 500)) + pd.Timedelta(hours=17), "ts_quality": "exact", "event_time": pd.to_datetime(rng.choice(cal, 500)), "event_id": np.arange(500)})
+    rec = pd.DataFrame({"stock_id": rng.choice(U["stock_id"].unique(), 500), "available_at": pd.to_datetime(rng.choice(cal, 500)) + pd.Timedelta(hours=17), "ts_quality": "exact", "event_time": pd.to_datetime(rng.choice(cal, 500)), "event_id": np.arange(500), "currentShortPositionQuantity": 1000.0, "previousShortPositionQuantity": 900.0, "stockSplitFlag": "N", "daysToCoverQuantity": 2.0, "averageDailyVolumeQuantity": 500.0,
+                        "settlementDate": pd.to_datetime(rng.choice(cal, 500)), "revisionFlag": "N", "changePercent": 1.0})
     for nme in ("filings", "releases", "short_interest", "halts", "form144", "insider", "threshold", "ftd", "short_volume"):
         w("v11r/stage1/records/%s.parquet" % nme, rec)
     w("v11r/stage2/events.parquet", rec)

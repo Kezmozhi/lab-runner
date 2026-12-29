@@ -4,7 +4,7 @@ name: Feature detective (how every feature is built)
 on:
   workflow_dispatch:
     inputs:
-      parts: { description: "parts, comma separated", required: true, type: choice, options: ["src", "fp", "pairs", "hyp", "rebuild", "test"] }
+      parts: { description: "parts, comma separated (src, fp, pairs, hyp, rebuild) or test", required: true }
 permissions: { contents: read }
 concurrency: { group: "feature_detective_${{ inputs.parts }}", cancel-in-progress: false }
 jobs:
@@ -19,4 +19,4 @@ jobs:
       - run: sudo fallocate -l 12G /mnt/more && sudo chmod 600 /mnt/more && sudo mkswap /mnt/more > /dev/null && sudo swapon /mnt/more || true
       - if: inputs.parts != 'test'
         env: { HF_TOKEN: "${{ secrets.HF_TOKEN }}", HF_HUB_DISABLE_PROGRESS_BARS: "1", PARTS: "${{ inputs.parts }}" }
-        run: python3 scripts/feature_detective/run.py "$PARTS" 2> /dev/null
+        run: printf "%s" "$PARTS" | grep -qE "^[a-z,]{2,40}$" && python3 scripts/feature_detective/run.py "$PARTS" 2> /dev/null

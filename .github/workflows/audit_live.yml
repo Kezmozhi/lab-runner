@@ -5,7 +5,7 @@ name: Audit of the live lists (models and inputs)
 on:
   workflow_dispatch:
     inputs:
-      part: { description: "the part", required: true, type: choice, options: [train, live] }
+      part: { description: "the part", required: true, type: choice, options: [train, live, turnover, second] }
 permissions: { contents: read }
 concurrency: { group: "audit_live_${{ inputs.part }}", cancel-in-progress: false }
 jobs:

@@ -143,6 +143,7 @@ def first(D, ep, u=False):
 
 def go(M, U, D, B, res, log, O):
     say, Wn = M.say, B["Wn"]
+    res["note1_sha256"] = "29dc7ce3022750addc1cf0525dd71f17197304235e4c1e4b2133bf38765e2e9b"
     W4 = Wn.assign(turnover=M.turnover(Wn.lndv0, Wn.lmcap))
     fz = {k: M.get(rel, "/tmp/lay/fit4/" + os.path.basename(rel)) for k, (rel, _) in FIT4.items()}
     assert all(M.sha(fz[k]) == FIT4[k][1] for k in fz)

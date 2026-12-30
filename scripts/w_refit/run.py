@@ -91,7 +91,17 @@ def main(part, rule):
     assert all(sha(fz[k]) == FROZEN[k][1] for k in fz)
     say("INPUTS_READY")
     sys.path.insert(0, os.path.join(LAB, "code", "lab"))
-    import a72_stage5u as U
+    # the gate of the original code checks two targets; the second (+100% in 20 sessions) looks past the blanked date and is not this model's target:
+    # the original source is run with the gate on this model's own target only, and nothing else in it is changed
+    code = open(os.path.join(LAB, "code", "lab", "a72_stage5u.py")).read()
+    cut = code.index("def wu_build(")
+    tail = code[cut:]
+    for a_, b_ in (('for target in ("spike50_5", "spike100_20"):', 'for target in ("spike50_5",):'), ("len(rep) != 32", "len(rep) != 16")):
+        assert tail.count(a_) == 1
+        tail = tail.replace(a_, b_)
+    import types
+    U = types.ModuleType("a72_stage5u"); U.__file__ = os.path.join(LAB, "code", "lab", "a72_stage5u.py"); sys.modules["a72_stage5u"] = U
+    exec(compile(code[:cut] + tail, U.__file__, "exec"), U.__dict__)
     D = U.D
     R, *_ = D._lab_modules("N1")
     load = R.panel

@@ -43,7 +43,18 @@ def night(P, T, wf):
     return F[F.date == T].set_index("sid")
 
 
-def later_splits(M, U, Wn, res):
+def no_ties(P):
+    """the same prices with ties settled one way: nine digits, and the high a ten-millionth higher, so that a move of exactly 30% or 15% (or two equal
+    lows) is not decided by the last bit of a number"""
+    def d9(x):
+        x = np.asarray(x, "float64")
+        with np.errstate(all="ignore"):
+            e = np.where((x > 0) & np.isfinite(x), np.floor(np.log10(np.where(x > 0, x, 1.0))), 0.0)
+        return np.round(x / 10 ** e, 8) * 10 ** e
+    return P.assign(**{c: d9(P[c]) for c in ("o", "l", "c")}, h=d9(P.h) * (1 + 1e-7))
+
+
+def later_splits(M, U, Wn, res, days=780, clean=lambda P: P):
     wf, C = U.wfeat, list(U.WU_IN)
     norm = lambda x: pd.to_datetime(x).dt.tz_localize(None).dt.normalize().astype("datetime64[ns]")
     import pyarrow.parquet as pq
@@ -63,13 +74,13 @@ def later_splits(M, U, Wn, res):
     pr = va = dol = 0
     for T in nights:
         x = X[X.date == T].drop_duplicates("sid").set_index("sid")
-        q = P[P.sid.isin(set(x.index)) & (P.date <= T) & (P.date > T - pd.Timedelta(days=780))]
+        q = P[P.sid.isin(set(x.index)) & (P.date <= T) & (P.date > T - pd.Timedelta(days=days))]
         t = q[q.date == T].set_index("sid"); k = t.raw_c / t.c; k = k[np.isfinite(k) & (np.abs(k - 1) > .02)]
         x = x.loc[x.index.intersection(k.index)]
         if not len(x):
             continue
         q = q[q.sid.isin(set(x.index))].reset_index(drop=True)
-        A, B, D1 = night(q.copy(), T, wf), night(undone(q, k), T, wf), night(one_more(q), T, wf)
+        A, B, D1 = night(clean(q.copy()), T, wf), night(clean(undone(q, k)), T, wf), night(clean(one_more(q)), T, wf)
         A, B, D1 = (z.reindex(x.index) for z in (A, B, D1))
         n += len(x)
         L = S[S.eff > T].groupby("sid").split_ratio.prod().reindex(x.index).fillna(1.0)
@@ -114,6 +125,7 @@ def later_splits(M, U, Wn, res):
                            "factor_equals_recorded_splits": table_same, "from_the_table": table, "zero_volume_with_dollars": zero, "fails": fails}
     say = M.say
     say("LATER_SPLIT_ROWS", n, "NIGHTS", len(nights), "FACTOR_AS_RECORDED", table_same, "OLD_ONE_DIFFERS", old_bad, "REBUILT_AS_STORED_LEAST", min(same_file[c] for c in names))
+    say("REBUILT_NOT_AS_STORED", " ".join("%d:%d" % (i, n - same_file[c]) for i, c in enumerate(C, 1) if c in names and same_file[c] < n))
     for i, c in enumerate(C, 1):
         if c in names and (bad[c] or rnd[c]):
             say("INPUT", i, "DIFFERS", bad[c], "ROUNDING", rnd[c])
@@ -186,3 +198,15 @@ def go(M, U, D, B, res, log, O):
     ops = [CommitOperationAdd(OUT5 + os.path.basename(p), p) for p in [O + "/new/W-U_W_packed.txt", O + "/new/result.json"] + [fr + f for f in J["files"]]]
     HfApi(token=os.environ["HF_TOKEN"]).create_commit(M.REPO, ops, commit_message="below-floor night model: impossible values unknown, one comparison, final fit", repo_type="dataset")
     say("STORED", len(ops), "FILES")
+
+
+def why(M):
+    """inputs only: in what way do the few rows differ? The same test with the whole price history, then with ties settled one way. No label, no score"""
+    import types
+    sys.path.insert(0, os.path.join(M.LAB, "code", "lab", "a72_w_rows"))
+    import wfeat
+    U = types.SimpleNamespace(wfeat=wfeat, WU_IN=list(wfeat.FEAT))
+    W = pd.read_parquet(M.get("a72/inputs_w/w_night_main.parquet")); W["date"] = pd.to_datetime(W.date).astype("datetime64[ns]")
+    W = W[(W.date >= LO) & (W.date <= HI)].sort_values(["stock_id", "date", "hist_n", "symbol"], ascending=[True, True, False, True], kind="mergesort").drop_duplicates(["stock_id", "date"]).reset_index(drop=True)
+    M.say("INPUTS_READY WHOLE_HISTORY"); later_splits(M, U, W, {}, days=5000)
+    M.say("INPUTS_READY TIES_SETTLED"); later_splits(M, U, W, {}, days=5000, clean=no_ties)

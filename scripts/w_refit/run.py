@@ -203,7 +203,7 @@ def pack():
 
 if __name__ == "__main__":
     try:
-        (pack if sys.argv[1] == "pack" else count)() if sys.argv[1] in ("pack", "count") else main(sys.argv[1], (sys.argv[2] if len(sys.argv) > 2 else "").strip())
+        (pack if sys.argv[1] == "pack" else count)() if sys.argv[1] in ("pack", "count") else __import__("unknown").why(sys.modules["__main__"]) if sys.argv[1] == "why" else main(sys.argv[1], (sys.argv[2] if len(sys.argv) > 2 else "").strip())
     except BaseException as e:                               # the public log: the kind of fault and where, never a value
         f = traceback.extract_tb(e.__traceback__)
         say("STOPPED", type(e).__name__, " ".join("%s:%d" % (os.path.basename(x.filename), x.lineno) for x in f[-4:]))

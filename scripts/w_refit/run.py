@@ -167,9 +167,21 @@ def main(part, rule):
     say("STORED", len(ops), "FILES")
 
 
+def pack():
+    """the stored model again as short text (packed), so that it can be carried into the live models file; nothing is fitted or compared"""
+    import base64, lzma
+    from huggingface_hub import HfApi
+    J = json.load(open(get(OUT + "W-U_W.json")))
+    J["check_rows"] = {k: v[:120] for k, v in J["check_rows"].items()}
+    t = base64.b64encode(lzma.compress(json.dumps(J, separators=(",", ":")).encode(), preset=9)).decode()
+    open("/tmp/m.txt", "w").write("\n".join(t[i:i + 1000] for i in range(0, len(t), 1000)) + "\n")
+    HfApi(token=os.environ["HF_TOKEN"]).upload_file(path_or_fileobj="/tmp/m.txt", path_in_repo=OUT + "W-U_W_packed.txt", repo_id=REPO, repo_type="dataset", commit_message="below-floor night model: the stored fit, packed")
+    say("STORED", 1, "FILES")
+
+
 if __name__ == "__main__":
     try:
-        main(sys.argv[1], (sys.argv[2] if len(sys.argv) > 2 else "").strip())
+        pack() if sys.argv[1] == "pack" else main(sys.argv[1], (sys.argv[2] if len(sys.argv) > 2 else "").strip())
     except BaseException as e:                               # the public log: the kind of fault and where, never a value
         f = traceback.extract_tb(e.__traceback__)
         say("STOPPED", type(e).__name__, " ".join("%s:%d" % (os.path.basename(x.filename), x.lineno) for x in f[-4:]))

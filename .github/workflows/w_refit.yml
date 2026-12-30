@@ -4,7 +4,7 @@ name: The below-floor night model, one corrected input
 on:
   workflow_dispatch:
     inputs:
-      part: { description: "the part", required: true, type: choice, options: [control, compare] }
+      part: { description: "the part", required: true, type: choice, options: [control, compare, pack] }
       rule: { description: "compare only: SHA-256 of the frozen rule text", required: false, default: "" }
 permissions: { contents: read }
 concurrency: { group: w_refit, cancel-in-progress: false }

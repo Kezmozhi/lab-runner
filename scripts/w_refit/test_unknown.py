@@ -14,4 +14,5 @@ if wf:                                                       # with the lab's ow
     a, b, c = (N.night(z, s[-1], wfeat) for z in (P.copy(), N.undone(P, pd.Series({"A": f})), N.one_more(P)))
     F = [k for k in wfeat.FEAT if k in a and k not in N.FROM_TABLE]
     assert len(F) >= 32 and not any(N.differs(a[k].astype("float32"), b[k].astype("float32")).any() for k in F) and N.differs(a.v, b.v).all(), [k for k in F if N.differs(a[k], b[k]).any()]
+q = pd.DataFrame({c: [1.3, 2.6] for c in "ohlc"}); z = N.no_ties(q); assert np.allclose(z.c, q.c) and (z.h > q.h).all()
 print("ok")

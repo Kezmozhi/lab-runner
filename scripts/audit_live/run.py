@@ -16,6 +16,7 @@ N44 = ["vol20", "ret5", "ret20", "ret60", "maxup60", "off_high", "pos52", "d_sma
        "below1_30", "insider90", "runway_missing", "runway", "si_missing", "si_sh", "dtc", "reddit20", "reddit_jump", "news20", "rel20", "g_Biotech",
        "g_Medical", "g_Technology", "g_Energy", "g_Financials", "g_Industrials", "g_Consumer"]
 RES, ERR = {}, {}
+ONLY_TURNOVER = False
 
 
 def get(p):
@@ -93,14 +94,23 @@ def train():
         P = pq.read_table(p, columns=["sid", "date", "c", "raw_c", "v"]).to_pandas()
         P["_d"] = pd.to_datetime(P.date).dt.normalize()
         P = P[(P._d >= DEV_LO) & (P._d <= DEV_HI)].drop(columns="date")
+        if "sid" not in W.columns:                                     # the W rows carry the stock, the price layer its series: the universe joins them
+            U = pq.read_table(get("v11/stage1/universe_daily.parquet"), columns=["stock_id", "sid", "date"]).to_pandas()
+            U["_d"] = pd.to_datetime(U.date).dt.normalize()
+            U = U[(U._d >= DEV_LO) & (U._d <= DEV_HI)].drop(columns="date").drop_duplicates(["stock_id", "_d"], keep="last")
+            W = W.merge(U, on=["stock_id", "_d"], how="left")
         X = W.drop(columns=[c for c in ("c", "raw_c", "v") if c in W.columns]).merge(P, on=["sid", "_d"], how="left")
+        est = (np.expm1(X.lndv0.to_numpy("float64")) / np.exp(X.lpx.to_numpy("float64")) / np.exp(X.lshares.to_numpy("float64"))) / X.turnover.to_numpy("float64")
+        box["est"] = {"what": "raw dollars over raw close over shares, over the stored turnover (about 1 when no later split scales the volume)", "known": float(np.isfinite(est).mean()),
+                      "above_1.5": float((est > 1.5).mean()), "above_3": float((est > 3).mean()), "above_10": float((est > 10).mean()), "below_0.67": float((est < 0.67).mean()),
+                      "quantiles": {str(q): float(np.nanquantile(est, q)) for q in (.1, .25, .5, .75, .9, .99)}}
         k = (X.c / X.raw_c).to_numpy("float64")
         st = X.turnover.to_numpy("float64")
         sh = np.exp(X.lshares.to_numpy("float64"))
         ident = np.abs(st - X.v.to_numpy("float64") / sh) <= 1e-3 * np.maximum(np.abs(st), 1e-12)
         touched = np.isfinite(k) & (np.abs(k - 1) > 1e-6)
         right = np.where(np.isfinite(k), st * k, st)
-        r = {"price_columns": names, "rows": int(len(X)), "price_row_found": float(np.isfinite(k).mean()), "stored_equals_adjusted_volume_over_shares": float(ident[np.isfinite(st) & np.isfinite(sh)].mean()),
+        r = {"estimate_without_the_price_file": box["est"], "series_found": float(X.sid.notna().mean()), "price_columns": names, "rows": int(len(X)), "price_row_found": float(np.isfinite(k).mean()), "stored_equals_adjusted_volume_over_shares": float(ident[np.isfinite(st) & np.isfinite(sh)].mean()),
              "touched_rows": int(touched.sum()), "touched_share": float(touched.mean()), "touched_stocks": int(X.stock_id[touched].nunique()), "stocks": int(X.stock_id.nunique()),
              "ratio_right_over_stored": {q: float(np.nanquantile(k[touched], q)) for q in (.1, .25, .5, .75, .9)} if touched.any() else {},
              "right_above_stored_by_1.5": float((k[touched] > 1.5).mean()) if touched.any() else None, "by_10": float((k[touched] > 10).mean()) if touched.any() else None,
@@ -134,6 +144,8 @@ def train():
         return r
     step("train_turnover", turnover)
     box.clear()
+    if ONLY_TURNOVER:
+        return
 
     def table(path, cols):
         p = get(path)
@@ -145,6 +157,112 @@ def train():
                            ("train_night_v11_extra", "v11/stage4/extra_inputs.parquet", N44), ("train_night_v11_daily", "a72/gate_inputs/v11/daily_features.parquet", N44 + ["p_night", "p50_final"]),
                            ("train_day_dt", "a72/inputs/dt_p1_main.parquet", own.T16), ("train_day_dx", "a72/inputs/dx_p1_main.parquet", ["p_night", "c_gap", "c_ldv", "c_dv_rel", "vol20"])):
         step(nm, lambda path=path, cols=cols: table(path, cols))
+
+
+def train2():
+    import pyarrow.parquet as pq
+    M, _ = models_of("a72_shadow_models.json")
+    L60, L1 = math.log(60e6), math.log(1e6)
+
+    def w():
+        W = dev(pd.read_parquet(get("a72/inputs_w/w_night_main.parquet"))).reset_index(drop=True)
+        m = M["W-U_W"]; A = W[m.inputs].to_numpy("float64"); A[np.isinf(A)] = np.nan
+        s0 = m.raw_prob(A)
+        mc, dv20, lm = W.mcap.to_numpy("float64"), W.dv20u.to_numpy("float64"), W.lmcap.to_numpy("float64")
+        f_unk = ~np.isfinite(mc) | (W.mcap_known.to_numpy("float64") == 0)
+        f_dv = ~f_unk & (dv20 > mc); f_small = ~f_unk & (mc < 1e6); doubt = f_dv | f_small
+        st = W.turnover.to_numpy("float64")
+        with np.errstate(all="ignore"):
+            rawt = W.dv.to_numpy("float64") / W.px.to_numpy("float64") / np.exp(W.lshares.to_numpy("float64"))
+            est = rawt / st
+        ok = np.isfinite(est) & (st > 0) & (rawt > 0)
+        le = np.abs(np.log(np.where(ok, est, 1.0)))
+        touched = ok & (le > math.log(1.5)); right = np.where(touched, rawt, st)
+        yr = W._d.dt.year.to_numpy(); qq = W._d.dt.to_period("Q").astype(str).to_numpy()
+        r = {"rows": int(len(W)), "what": "raw dollars over raw close over shares against the stored turnover (ratio about 1 unless a later split scaled the stored volume)",
+             "ratio_known": float(ok.mean()), "ratio_quantiles": {str(q): float(np.quantile(est[ok], q)) for q in (.01, .1, .25, .5, .75, .9, .95, .99)},
+             "ratio_above_1.5": float((ok & (est > 1.5)).mean()), "ratio_above_3": float((ok & (est > 3)).mean()), "ratio_above_10": float((ok & (est > 10)).mean()),
+             "ratio_above_100": float((ok & (est > 100)).mean()), "ratio_below_0.67": float((ok & (est < 1 / 1.5)).mean()), "ratio_below_0.33": float((ok & (est < 1 / 3)).mean()),
+             "touched_stocks": int(W.stock_id[touched].nunique()), "stocks": int(W.stock_id.nunique()),
+             "above_3_by_year": {str(y): float((ok & (est > 3))[yr == y].mean()) for y in sorted(set(yr))},
+             "median_stored": float(np.nanmedian(st)), "median_right": float(np.nanmedian(right)), "p90_stored": float(np.nanquantile(st, .9)), "p90_right": float(np.nanquantile(right, .9)),
+             "median_raw_all_rows": float(np.nanmedian(np.where(ok, rawt, np.nan))),
+             "doubt_shares_all_rows": {"dollars_above_value": float(f_dv.mean()), "value_under_1m": float(f_small.mean()), "either": float(doubt.mean()), "value_unknown": float(f_unk.mean()),
+                                       "stored_turnover_above_0.2": float((st > 0.2).mean()), "right_turnover_above_0.2": float((right > 0.2).mean())},
+             "doubt_by_quarter": {k: {"dollars_above_value": float(f_dv[qq == k].mean()), "value_under_1m": float(f_small[qq == k].mean()), "unknown": float(f_unk[qq == k].mean())} for k in sorted(set(qq))}}
+        B1 = A.copy(); B1[:, m.inputs.index("turnover")] = right.astype("float32"); s1 = m.raw_prob(B1)
+        B2 = A.copy()
+        for c in ("lmcap", "lshares", "turnover"):
+            B2[doubt, m.inputs.index(c)] = np.nan
+        B2[doubt, m.inputs.index("mcap_known")] = 0.0; s2 = m.raw_prob(B2)
+        B3 = A.copy(); B3[:, m.inputs.index("turnover")] = np.nan; s3 = m.raw_prob(B3)
+        r["score_mean"] = {"doubt": float(s0[doubt].mean()), "unknown": float(s0[f_unk].mean()) if f_unk.any() else None, "rest": float(s0[~doubt & ~f_unk].mean()),
+                           "doubt_after_blanking": float(s2[doubt].mean()), "touched_stored": float(s0[touched].mean()) if touched.any() else None,
+                           "touched_right": float(s1[touched].mean()) if touched.any() else None}
+        edges = [0, 1e-4, 1e-3, 1e-2, 1e-1, 1, np.inf]
+        pr = pd.Series(s0).groupby(W._d.to_numpy()).rank(pct=True).to_numpy()
+        r["score_place_by_stored_turnover"] = {"%g_to_%g" % (edges[i], edges[i + 1]): {"rows": float(((st >= edges[i]) & (st < edges[i + 1])).mean()),
+                                               "mean_place": float(pr[(st >= edges[i]) & (st < edges[i + 1])].mean()) if ((st >= edges[i]) & (st < edges[i + 1])).any() else None} for i in range(6)}
+        ids, dd = W.stock_id.to_numpy(), W._d.to_numpy()
+        ch = {g: {"nights": 0, **{"%s_first%d" % (a, k): 0 for a in ("right", "blank", "no_turnover", "is_dv", "is_small", "is_unknown", "is_touched", "is_turn02") for k in (10, 20, 60)}} for g in ("all", "u60")}
+        for d_ in np.unique(dd):
+            i = np.nonzero(dd == d_)[0]
+            for g, mk in (("all", i), ("u60", i[lm[i] < L60])):
+                if len(mk) < 80:
+                    continue
+                c_ = ch[g]; c_["nights"] += 1
+                for k in (10, 20, 60):
+                    t0 = top(s0[mk], ids[mk], k)
+                    c_["right_first%d" % k] += k - len(t0 & top(s1[mk], ids[mk], k)); c_["blank_first%d" % k] += k - len(t0 & top(s2[mk], ids[mk], k))
+                    c_["no_turnover_first%d" % k] += k - len(t0 & top(s3[mk], ids[mk], k))
+                    for nm, fl in (("is_dv", f_dv), ("is_small", f_small), ("is_unknown", f_unk), ("is_touched", touched), ("is_turn02", st > 0.2)):
+                        c_["%s_first%d" % (nm, k)] += len(t0 & set(ids[mk][fl[mk]]))
+        r["first_places_training_nights_totals"] = ch
+        return r
+    step("train2_W", w)
+
+    def night():
+        p = get("a72/gate_inputs/v11/daily_features.parquet")
+        names = list(pq.ParquetFile(p).schema_arrow.names)
+        D = dev(pq.read_table(p, columns=[c for c in names if c in N44 or c in ("date", "stock_id")]).to_pandas()).reset_index(drop=True)
+        qq = D._d.dt.to_period("Q").astype(str).to_numpy()
+        r = {"rows": int(len(D)), "by_quarter": {}}
+        for c in N44[9:37]:
+            x = pd.to_numeric(D[c], errors="coerce").to_numpy("float64")
+            r["by_quarter"][c] = {k: {"miss": float((~np.isfinite(x[qq == k])).mean()), "zero": float((x[qq == k] == 0).mean()), "mean": float(np.nanmean(x[qq == k])),
+                                      "p90": float(np.nanquantile(x[qq == k], .9))} for k in sorted(set(qq))}
+        tv, lm = D.turnover.to_numpy("float64"), D.lmcap.to_numpy("float64")
+        r["turnover_is_dollars_over_value"] = cmp(np.exp(D.ldv.to_numpy("float64")) / np.exp(lm), tv, 1e-2)
+        r["turnover_above_1_by_quarter"] = {k: float((tv[qq == k] > 1).mean()) for k in sorted(set(qq))}
+        r["value_under_1m"] = float((lm < L1).mean()); r["under_60m"] = float((lm < L60).mean())
+        out = {}
+        for nm in ("W-U_pool", "p_night_1.1core"):
+            m = M[nm]; A = D[m.inputs].to_numpy("float64"); A[np.isinf(A)] = np.nan; s0 = m.raw_prob(A)
+            B = A.copy()
+            for c in ("lmcap", "turnover", "si_sh", "sh_chg120"):
+                B[tv > 1, m.inputs.index(c)] = np.nan
+            s1 = m.raw_prob(B)
+            ids, dd = D.stock_id.to_numpy(), D._d.to_numpy(); c_ = {"nights": 0, "first20_turnover_above_1": 0, "first20_changed_when_blanked": 0, "first20_u60_turnover_above_1": 0, "u60_nights": 0}
+            for d_ in np.unique(dd)[::5]:
+                i = np.nonzero(dd == d_)[0]
+                if len(i) < 80:
+                    continue
+                c_["nights"] += 1; t0 = top(s0[i], ids[i], 20)
+                c_["first20_turnover_above_1"] += len(t0 & set(ids[i][tv[i] > 1])); c_["first20_changed_when_blanked"] += 20 - len(t0 & top(s1[i], ids[i], 20))
+                j = i[lm[i] < L60]
+                if len(j) >= 80:
+                    c_["u60_nights"] += 1; c_["first20_u60_turnover_above_1"] += len(top(s0[j], ids[j], 20) & set(ids[j][tv[j] > 1]))
+            c_["score_mean_turnover_above_1"] = float(s0[tv > 1].mean()) if (tv > 1).any() else None; c_["score_mean_rest"] = float(s0[~(tv > 1)].mean())
+            out[nm] = c_
+        r["models_every_fifth_night"] = out
+        return r
+    step("train2_night", night)
+
+    def dx():
+        D = dev(pq.read_table(get("a72/inputs/dx_p1_main.parquet"), columns=["stock_id", "date", "dx_lmcap"]).to_pandas())
+        x = D.dx_lmcap.to_numpy("float64"); qq = D._d.dt.to_period("Q").astype(str).to_numpy()
+        return {"rows": int(len(D)), "by_quarter": {k: {"miss": float((~np.isfinite(x[qq == k])).mean()), "under_1m": float((x[qq == k] < L1).mean()), "under_60m": float((x[qq == k] < L60).mean())} for k in sorted(set(qq))}}
+    step("train2_day", dx)
 
 
 # ============================================================ live side ============================================================
@@ -337,7 +455,7 @@ def live():
             res["my_score_vs_stored"] = {"p_night_a72": cmp(base["p_night_1.1core"], F.p_night_a72.to_numpy("float64"), 1e-3), "wu_raw": cmp(base["W-U_pool"], F.wu_raw.to_numpy("float64"), 1e-3)}
             for k_, tgt in (("p_night_1.1core", F.p_night_a72), ("W-U_pool", F.wu_raw)):
                 t_ = tgt.to_numpy("float64"); okk = np.isfinite(t_) & np.isfinite(base[k_])
-                res["my_score_vs_stored"][k_ + "_rank_corr"] = float(pd.Series(base[k_][okk]).corr(pd.Series(t_[okk]), method="spearman"))
+                res["my_score_vs_stored"][k_ + "_rank_corr"] = float(pd.Series(base[k_][okk]).rank().corr(pd.Series(t_[okk]).rank()))
                 res["my_score_vs_stored"][k_ + "_first20_common"] = len(top(np.where(okk, base[k_], -1), S.stock_id.to_numpy(), 20) & top(np.where(okk, t_, -1), S.stock_id.to_numpy(), 20))
             if "spike50_5" in MV:
                 o_ = score(X, "spike50_5"); res["my_score_vs_stored"]["old_night_raw"] = cmp(o_, S.spike50_5_raw.to_numpy("float64"), 1e-3)
@@ -384,6 +502,34 @@ def live():
                         d_["merged_no_floors_order"] = {"first%d" % q: q - len(top(b0, allid, q) & top(b1, allid, q)) for q in (10, 20, 100)}
                 sw[a_] = d_
             res["other_values"] = sw
+            res["live_fp"] = fp(X, N44)
+            res["stale_rule_rows"] = float(np.mean(stale)); res["turnover_above_1"] = float((X.turnover > 1).mean())
+            cal2 = lambda p_: 1 / (1 + np.exp(-(0.6683941531524263 * np.log(np.clip(p_, 1e-6, 1 - 1e-6) / (1 - np.clip(p_, 1e-6, 1 - 1e-6))) - 0.8485953078418883)))
+            Wo = WR[e]; Wo = Wo[~Wo.stock_id.isin(set(ids))]; allid = np.concatenate([ids, Wo.stock_id.to_numpy()]); wc = Wo.wu_cal.to_numpy("float64")
+            m0 = np.concatenate([cal2(base["W-U_pool"]), wc])
+            res["merged_first20_from_pool"] = len(top(m0, allid, 20) & set(ids)); res["merged_first100_from_pool"] = len(top(m0, allid, 100) & set(ids))
+            res["pool_first20_stale_rule"] = int(pd.Series(stale, index=ids).reindex(list(top(base["W-U_pool"], ids, 20))).sum())
+            mD = M["D-XT"]; Rk = Pm[Pm.ranked.astype(str).str.lower() == "true"].reset_index(drop=True) if Pm is not None else None
+            if Rk is not None:
+                D0 = Rk[mD.inputs].to_numpy("float64"); D0[np.isinf(D0)] = np.nan; a0 = mD.predict(D0); ri = Rk.stock_id.to_numpy()
+            one = {}
+            for c in N44:
+                if c not in X:
+                    one[c] = "absent"; continue
+                Xa = X.copy(); Xa[c] = np.nan
+                sp, sn = score(Xa, "W-U_pool"), score(Xa, "p_night_1.1core")
+                d_ = {"pool_first10": 10 - len(top(base["W-U_pool"], ids, 10) & top(sp, ids, 10)), "pool_first20": 20 - len(top(base["W-U_pool"], ids, 20) & top(sp, ids, 20)),
+                      "pool_first20_u60": 20 - len(top(base["W-U_pool"][u60], ids[u60], 20) & top(sp[u60], ids[u60], 20)),
+                      "night_core_first20": 20 - len(top(base["p_night_1.1core"], ids, 20) & top(sn, ids, 20))}
+                m1 = np.concatenate([cal2(sp), wc])
+                for q in (10, 20, 100):
+                    d_["merged_first%d" % q] = q - len(top(m0, allid, q) & top(m1, allid, q))
+                if Rk is not None:
+                    delta = pd.Series(sn - base["p_night_1.1core"], index=ids).reindex(Rk.stock_id).fillna(0).to_numpy()
+                    D1 = D0.copy(); D1[:, mD.inputs.index("p_night")] += delta; a1 = mD.predict(D1)
+                    d_["day_first10"], d_["day_first20"] = 10 - len(top(a0, ri, 10) & top(a1, ri, 10)), 20 - len(top(a0, ri, 20) & top(a1, ri, 20))
+                one[c] = d_
+            res["each_input_missing"] = one
             return res
         step("live_night44_" + e, night44)
 
@@ -393,7 +539,7 @@ def live():
         for d in days:
             Pm = rd("journal/a72_shadow/rows/%s_P.csv.gz" % d); Pm = Pm[Pm.ranked.astype(str).str.lower() == "true"].reset_index(drop=True)
             nb = max(x for x in nights if x < d)
-            b1 = api.bars(Pm.symbol, "5Min", d + "T04:00:00-05:00", d + "T09:09:59-05:00", "raw"); b0 = api.bars(Pm.symbol, "5Min", nb + "T16:00:00-05:00", nb + "T19:59:59-05:00", "raw")
+            b1 = api.bars(Pm.symbol, "5Min", d + "T04:00:00-05:00", d + "T09:09:59-05:00", "raw"); b0 = api.bars(Pm.symbol, "5Min", nb + "T10:00:00-05:00", nb + "T19:59:59-05:00", "raw")
             rows = []
             for r in Pm.itertuples():
                 x = {}
@@ -413,6 +559,17 @@ def live():
                 rows.append(x)
             per = {c: cmp([x[c] for x in rows], Pm[c].to_numpy("float64"), 1e-6) for c in ("dx_ah_move", "dx_ah_flag", "dx_pm_range", "dx_pm_pos", "dx_pm_nbars", "dx_pm_dv_rel", "dx_pm_vs_hi")}
             per["c_gap_vs_last_five_minute_close"] = cmp([x["_gap5"] for x in rows], Pm.c_gap.to_numpy("float64"))
+            g5, cg = np.array([x["_gap5"] for x in rows], "float64"), Pm.c_gap.to_numpy("float64"); bo = np.isfinite(g5) & np.isfinite(cg)
+            per["c_gap_detail"] = {"both": int(bo.sum()), "within_1_point": int((np.abs(g5 - cg)[bo] <= 0.01).sum()), "within_3_points": int((np.abs(g5 - cg)[bo] <= 0.03).sum()),
+                                   "stored_only": int((np.isfinite(cg) & ~np.isfinite(g5)).sum()), "own_only": int((~np.isfinite(cg) & np.isfinite(g5)).sum()),
+                                   "stored_zero": int((cg == 0).sum()), "median_abs_difference": float(np.median(np.abs(g5 - cg)[bo])) if bo.any() else None,
+                                   "rank_corr": float(pd.Series(g5[bo]).rank().corr(pd.Series(cg[bo]).rank())) if bo.sum() > 5 else None}
+            if len(b0):
+                t0 = ny(b0.t); mm0 = (t0.dt.hour * 60 + t0.dt.minute).to_numpy(); rg = b0[(mm0 >= 600) & (mm0 < 960)].sort_values(["symbol", "t"])
+                lastreg = rg.groupby("symbol").c.last().reindex(Pm.symbol).to_numpy("float32").astype("float64")
+                per["prev_close_vs_last_regular_five_minute_close"] = cmp(lastreg, Pm.prev_close.to_numpy("float64"))
+                ex = b0[(mm0 >= 600)].sort_values(["symbol", "t"]).groupby("symbol").c.last().reindex(Pm.symbol).to_numpy("float32").astype("float64")
+                per["prev_close_vs_last_after_hours_close"] = cmp(ex, Pm.prev_close.to_numpy("float64"))
             g = B[B.date == pd.Timestamp(nb)].drop_duplicates("symbol").set_index("symbol").reindex(Pm.symbol)
             per["prev_close_vs_raw_close"] = cmp(g.raw_c.to_numpy("float64"), Pm.prev_close.to_numpy("float64")); per["ph_raw_vs_raw_high"] = cmp(g.raw_h.to_numpy("float64"), Pm.ph_raw.to_numpy("float64"))
             m = M["D-XT"]; A0 = Pm[m.inputs].to_numpy("float64"); A0[np.isinf(A0)] = np.nan; A1 = A0.copy()
@@ -434,7 +591,11 @@ def allowed_now():
 if __name__ == "__main__":
     part = sys.argv[1]
     try:
-        {"train": train, "live": live}[part]()
+        if part == "turnover":
+            ONLY_TURNOVER = True
+        if part == "second":
+            train2()
+        {"train": train, "live": live, "turnover": train, "second": live}[part]()
     except BaseException:
         ERR["_run"] = traceback.format_exc()[-3000:]
     RES["_errors"] = ERR; RES["_made_utc"] = dt.datetime.now(dt.timezone.utc).isoformat()

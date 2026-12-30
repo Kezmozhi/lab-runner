@@ -167,6 +167,25 @@ def main(part, rule):
     say("STORED", len(ops), "FILES")
 
 
+def impossible(lmcap, ldv20):
+    """a value that cannot be right: under $300,000, or a usual day (mean of 20 sessions) trades more than five times the whole company. Known that night"""
+    with np.errstate(all="ignore"):
+        m, d = np.exp(np.asarray(lmcap, "float64")), np.expm1(np.asarray(ldv20, "float64"))
+        return np.isfinite(m) & ((m < 3e5) | (np.isfinite(d) & (d > 5 * m)))
+
+
+def count():
+    """inputs only: how many training rows the condition meets, by quarter; no label, price or score is read"""
+    W = pd.read_parquet(get("a72/inputs_w/w_night_main.parquet"), columns=["date", "lmcap", "ldv20", "lshares", "mcap_known"])
+    W["date"] = pd.to_datetime(W.date); W = W[(W.date >= "2023-10-02") & (W.date <= DEV_END)]
+    x, miss = impossible(W.lmcap, W.ldv20), W.lmcap.isna().to_numpy(); m = np.exp(W.lmcap.to_numpy("float64"))
+    say("ROWS", len(W), "UNDER_300K", int((m < 3e5).sum()), "FIVE_TIMES", int((np.expm1(W.ldv20.to_numpy("float64")) > 5 * m).sum()), "EITHER", int(x.sum()), "ALREADY_UNKNOWN", int(miss.sum()),
+        "OF_THEM_SHARES_UNKNOWN", int((miss & W.lshares.isna()).sum()), "OF_THEM_KNOWN_MARK_ZERO", int((miss & (W.mcap_known == 0)).sum()))
+    q = W.date.dt.to_period("Q").astype(str)
+    for k in sorted(set(q)):
+        say("QUARTER", k, "ROWS", int((q == k).sum()), "EITHER", int(x[(q == k).to_numpy()].sum()))
+
+
 def pack():
     """the stored model again as short text (packed), so that it can be carried into the live models file; nothing is fitted or compared"""
     import base64, lzma
@@ -181,7 +200,7 @@ def pack():
 
 if __name__ == "__main__":
     try:
-        pack() if sys.argv[1] == "pack" else main(sys.argv[1], (sys.argv[2] if len(sys.argv) > 2 else "").strip())
+        (pack if sys.argv[1] == "pack" else count)() if sys.argv[1] in ("pack", "count") else main(sys.argv[1], (sys.argv[2] if len(sys.argv) > 2 else "").strip())
     except BaseException as e:                               # the public log: the kind of fault and where, never a value
         f = traceback.extract_tb(e.__traceback__)
         say("STOPPED", type(e).__name__, " ".join("%s:%d" % (os.path.basename(x.filename), x.lineno) for x in f[-4:]))

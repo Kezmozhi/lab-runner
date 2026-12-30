@@ -71,7 +71,7 @@ def pair(D, new, old):
 def main(part, rule):
     import sklearn
     assert sklearn.__version__ == "1.9.1"
-    if part == "compare":
+    if part in ("compare", "unknown"):
         assert len(rule) == 64, "no rule text"
     L, P, O = "/tmp/lay/lab", "/tmp/lay/panel", "/tmp/lay/out"
     os.makedirs(O + "/old", exist_ok=True); os.makedirs(O + "/new", exist_ok=True); os.makedirs("/tmp/lay/docs", exist_ok=True)
@@ -116,6 +116,9 @@ def main(part, rule):
     if B is None:
         return say("CONTROL_NOT_SAME")
     Wn = B["Wn"]
+    if part == "unknown":
+        import unknown
+        return unknown.go(sys.modules[__name__], U, D, B, res, log, O)
     with contextlib.redirect_stdout(log):
         ws, _ = U.wu_walk(Wn)
         eo, _ = U.wu_frame(B, ws)

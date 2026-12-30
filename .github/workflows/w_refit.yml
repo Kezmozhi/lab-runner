@@ -1,0 +1,24 @@
+name: The below-floor night model, one corrected input
+# scripts/w_refit. Development rows only (to 30 May 2025). Reads the private archive, writes one commit there (compare only). This public log
+# holds words and counts. Started by hand only. Research only, not trading advice.
+on:
+  workflow_dispatch:
+    inputs:
+      part: { description: "the part", required: true, type: choice, options: [control, compare] }
+      rule: { description: "compare only: SHA-256 of the frozen rule text", required: false, default: "" }
+permissions: { contents: read }
+concurrency: { group: w_refit, cancel-in-progress: false }
+jobs:
+  fit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install --quiet huggingface_hub pyarrow pandas==2.3.3 numpy==2.1.3 scikit-learn==1.9.1 && python3 scripts/w_refit/test_run.py > /dev/null 2>&1 || { echo TEST_FAILED; exit 1; }
+      - uses: actions/checkout@v4
+        with: { repository: Kemo-Stock/microcap-signal-lab-data, ref: 67d2dd08b28d9cef35fe05f489e52ccf029c1e72, token: "${{ secrets.LAB_REPO_TOKEN }}", path: lab, sparse-checkout: "code/lab\ncode/live\nprereg\ndocs", persist-credentials: false }
+      - run: sudo fallocate -l 14G /mnt/more && sudo chmod 600 /mnt/more && sudo mkswap /mnt/more > /dev/null && sudo swapon /mnt/more || true
+      - env: { LAB: "${{ github.workspace }}/lab", LAB_COMMIT: "67d2dd08b28d9cef35fe05f489e52ccf029c1e72", HF_TOKEN: "${{ secrets.HF_TOKEN }}", HF_HUB_DISABLE_PROGRESS_BARS: "1", PART: "${{ inputs.part }}", RULE: "${{ inputs.rule }}" }
+        run: python3 scripts/w_refit/run.py "$PART" "$RULE" 2> /dev/null
